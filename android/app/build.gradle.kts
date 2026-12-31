@@ -6,7 +6,7 @@ plugins {
 
 android {
     namespace = "az.novbe.novbe_idareetme"
-    compileSdk = flutter.compileSdkVersion
+    compileSdk = 37
     ndkVersion = flutter.ndkVersion
 
     compileOptions {
