@@ -216,6 +216,14 @@ class _ProfileScreenState extends State<ProfileScreen> {
         content: TextField(controller: ctrl),
         actions: [
           TextButton(
+            onPressed: () {
+              onSave('');
+              Navigator.pop(ctx);
+            },
+            child: const Text('Boşalt / Sil',
+                style: TextStyle(color: AppColors.red)),
+          ),
+          TextButton(
             onPressed: () => Navigator.pop(ctx),
             child: const Text('Ləğv et'),
           ),
@@ -421,7 +429,8 @@ class _ProfileScreenState extends State<ProfileScreen> {
 
           Center(
             child: StatusPill(
-              text: 'İxtisas: ${user.specialty}',
+              text:
+                  'İxtisas: ${user.specialty.isEmpty ? 'Qeyd edilməyib' : user.specialty}',
               bgColor: context.isDark
                   ? AppColors.surfaceTintDark
                   : const Color(0xFFE7ECF6),
@@ -754,6 +763,56 @@ class _ProfileScreenState extends State<ProfileScreen> {
                     ],
                   ),
                   onTap: _openGmailVerificationFlow,
+                ),
+                const Divider(height: 1),
+                ListTile(
+                  leading: const Icon(Icons.local_hospital_outlined),
+                  title: const Text('Müəssisə adı (opsional)'),
+                  trailing: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      ConstrainedBox(
+                        constraints: const BoxConstraints(maxWidth: 140),
+                        child: Text(
+                          user.facility.isEmpty ? 'Qeyd edilməyib' : user.facility,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(color: context.mutedText),
+                        ),
+                      ),
+                      const Icon(Icons.chevron_right_rounded),
+                    ],
+                  ),
+                  onTap: () => _editFieldDialog(
+                    title: 'Müəssisə adı (boş saxlaya bilərsiniz)',
+                    initialValue: user.facility,
+                    onSave: (v) => state.updateProfile(facility: v.trim()),
+                  ),
+                ),
+                const Divider(height: 1),
+                ListTile(
+                  leading: const Icon(Icons.badge_outlined),
+                  title: const Text('İxtisas / Vəzifə (opsional)'),
+                  trailing: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      ConstrainedBox(
+                        constraints: const BoxConstraints(maxWidth: 140),
+                        child: Text(
+                          user.specialty.isEmpty
+                              ? 'Qeyd edilməyib'
+                              : user.specialty,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(color: context.mutedText),
+                        ),
+                      ),
+                      const Icon(Icons.chevron_right_rounded),
+                    ],
+                  ),
+                  onTap: () => _editFieldDialog(
+                    title: 'İxtisas / Vəzifə (boş saxlaya bilərsiniz)',
+                    initialValue: user.specialty,
+                    onSave: (v) => state.updateProfile(specialty: v.trim()),
+                  ),
                 ),
                 const Divider(height: 1),
                 ListTile(

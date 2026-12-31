@@ -373,6 +373,9 @@ class Room {
   final List<String> memberIds;
   final List<String> moderatorIds;
   final List<String> blockedUserIds;
+  final bool reminderEnabled;
+  final int reminderHoursBefore;
+  final DateTime? reminderExactAt;
   final DateTime createdAt;
 
   const Room({
@@ -395,6 +398,9 @@ class Room {
     required this.memberIds,
     this.moderatorIds = const [],
     this.blockedUserIds = const [],
+    this.reminderEnabled = false,
+    this.reminderHoursBefore = 2,
+    this.reminderExactAt,
     required this.createdAt,
   });
 
@@ -421,6 +427,10 @@ class Room {
     List<String>? memberIds,
     List<String>? moderatorIds,
     List<String>? blockedUserIds,
+    bool? reminderEnabled,
+    int? reminderHoursBefore,
+    DateTime? reminderExactAt,
+    bool clearReminderExactAt = false,
   }) {
     return Room(
       id: id,
@@ -443,6 +453,11 @@ class Room {
       memberIds: memberIds ?? this.memberIds,
       moderatorIds: moderatorIds ?? this.moderatorIds,
       blockedUserIds: blockedUserIds ?? this.blockedUserIds,
+      reminderEnabled: reminderEnabled ?? this.reminderEnabled,
+      reminderHoursBefore: reminderHoursBefore ?? this.reminderHoursBefore,
+      reminderExactAt: clearReminderExactAt
+          ? null
+          : (reminderExactAt ?? this.reminderExactAt),
       createdAt: createdAt,
     );
   }
@@ -467,6 +482,9 @@ class Room {
         'memberIds': memberIds,
         'moderatorIds': moderatorIds,
         'blockedUserIds': blockedUserIds,
+        'reminderEnabled': reminderEnabled,
+        'reminderHoursBefore': reminderHoursBefore,
+        'reminderExactAt': reminderExactAt?.toIso8601String(),
         'createdAt': createdAt.toIso8601String(),
       };
 
@@ -490,6 +508,11 @@ class Room {
         memberIds: List<String>.from(j['memberIds'] as List? ?? []),
         moderatorIds: List<String>.from(j['moderatorIds'] as List? ?? []),
         blockedUserIds: List<String>.from(j['blockedUserIds'] as List? ?? []),
+        reminderEnabled: j['reminderEnabled'] as bool? ?? false,
+        reminderHoursBefore: (j['reminderHoursBefore'] as num?)?.toInt() ?? 2,
+        reminderExactAt: j['reminderExactAt'] != null
+            ? DateTime.tryParse(j['reminderExactAt'] as String)
+            : null,
         createdAt:
             DateTime.tryParse(j['createdAt'] as String? ?? '') ?? DateTime.now(),
       );
@@ -1121,13 +1144,15 @@ class RoomJoinRequest {
       );
 }
 
-/// Private 1-on-1 direct message between users.
+/// Private 1-on-1 direct message between users with real-time delivery status.
 class DirectMessage {
   final String id;
   final String fromUserId;
   final String toUserId;
   final String body;
   final bool isRead;
+  final DateTime? deliveredAt;
+  final DateTime? readAt;
   final DateTime createdAt;
 
   const DirectMessage({
@@ -1136,15 +1161,31 @@ class DirectMessage {
     required this.toUserId,
     required this.body,
     this.isRead = false,
+    this.deliveredAt,
+    this.readAt,
     required this.createdAt,
   });
 
-  DirectMessage copyWith({bool? isRead}) => DirectMessage(
+  /// Returns `'read'` (green double check), `'delivered'` (grey double check), or `'sent'` (grey single check).
+  String get deliveryStatus {
+    if (isRead || readAt != null) return 'read';
+    if (deliveredAt != null) return 'delivered';
+    return 'sent';
+  }
+
+  DirectMessage copyWith({
+    bool? isRead,
+    DateTime? deliveredAt,
+    DateTime? readAt,
+  }) =>
+      DirectMessage(
         id: id,
         fromUserId: fromUserId,
         toUserId: toUserId,
         body: body,
         isRead: isRead ?? this.isRead,
+        deliveredAt: deliveredAt ?? this.deliveredAt,
+        readAt: readAt ?? this.readAt,
         createdAt: createdAt,
       );
 
@@ -1154,6 +1195,8 @@ class DirectMessage {
         'toUserId': toUserId,
         'body': body,
         'isRead': isRead,
+        'deliveredAt': deliveredAt?.toIso8601String(),
+        'readAt': readAt?.toIso8601String(),
         'createdAt': createdAt.toIso8601String(),
       };
 
@@ -1163,6 +1206,127 @@ class DirectMessage {
         toUserId: j['toUserId'] as String,
         body: j['body'] as String? ?? '',
         isRead: j['isRead'] as bool? ?? false,
+        deliveredAt: j['deliveredAt'] != null
+            ? DateTime.tryParse(j['deliveredAt'] as String)
+            : null,
+        readAt: j['readAt'] != null
+            ? DateTime.tryParse(j['readAt'] as String)
+            : null,
+        createdAt:
+            DateTime.tryParse(j['createdAt'] as String? ?? '') ?? DateTime.now(),
+      );
+}
+
+/// Real-time tracking record for Room "Növbəni xatırlat" alerts and member-initiated replacement requests.
+class ShiftReminderRecord {
+  final String id;
+  final String roomId;
+  final String assignmentId;
+  final int year;
+  final int month;
+  final int day;
+  final String shiftLabel;
+  final String originalUserId;
+  /// `'reminder'` (owner scheduled) or `'replacement'` (member initiated at any time)
+  final String kind;
+  /// `'pending'`, `'confirmed'`, `'cant_come'`, `'shared'`, `'replaced'`
+  final String status;
+  final bool sharedWithOthers;
+  final String? acceptedByUserId;
+  /// Maps userId -> `'coming'` | `'cant_come'`
+  final Map<String, String> responses;
+  /// Maps userId -> ISO timestamp string
+  final Map<String, String> responseTimes;
+  final DateTime? scheduledAt;
+  final DateTime createdAt;
+
+  const ShiftReminderRecord({
+    required this.id,
+    required this.roomId,
+    required this.assignmentId,
+    required this.year,
+    required this.month,
+    required this.day,
+    required this.shiftLabel,
+    required this.originalUserId,
+    this.kind = 'reminder',
+    this.status = 'pending',
+    this.sharedWithOthers = false,
+    this.acceptedByUserId,
+    this.responses = const {},
+    this.responseTimes = const {},
+    this.scheduledAt,
+    required this.createdAt,
+  });
+
+  DateTime get shiftDate => DateTime(year, month, day);
+
+  ShiftReminderRecord copyWith({
+    String? status,
+    bool? sharedWithOthers,
+    String? acceptedByUserId,
+    Map<String, String>? responses,
+    Map<String, String>? responseTimes,
+  }) =>
+      ShiftReminderRecord(
+        id: id,
+        roomId: roomId,
+        assignmentId: assignmentId,
+        year: year,
+        month: month,
+        day: day,
+        shiftLabel: shiftLabel,
+        originalUserId: originalUserId,
+        kind: kind,
+        status: status ?? this.status,
+        sharedWithOthers: sharedWithOthers ?? this.sharedWithOthers,
+        acceptedByUserId: acceptedByUserId ?? this.acceptedByUserId,
+        responses: responses ?? this.responses,
+        responseTimes: responseTimes ?? this.responseTimes,
+        scheduledAt: scheduledAt,
+        createdAt: createdAt,
+      );
+
+  Map<String, dynamic> toJson() => {
+        'id': id,
+        'roomId': roomId,
+        'assignmentId': assignmentId,
+        'year': year,
+        'month': month,
+        'day': day,
+        'shiftLabel': shiftLabel,
+        'originalUserId': originalUserId,
+        'kind': kind,
+        'status': status,
+        'sharedWithOthers': sharedWithOthers,
+        'acceptedByUserId': acceptedByUserId,
+        'responses': responses,
+        'responseTimes': responseTimes,
+        'scheduledAt': scheduledAt?.toIso8601String(),
+        'createdAt': createdAt.toIso8601String(),
+      };
+
+  factory ShiftReminderRecord.fromJson(Map<String, dynamic> j) =>
+      ShiftReminderRecord(
+        id: j['id'] as String,
+        roomId: j['roomId'] as String,
+        assignmentId: j['assignmentId'] as String? ?? '',
+        year: (j['year'] as num?)?.toInt() ?? DateTime.now().year,
+        month: (j['month'] as num?)?.toInt() ?? DateTime.now().month,
+        day: (j['day'] as num?)?.toInt() ?? DateTime.now().day,
+        shiftLabel: j['shiftLabel'] as String? ?? '',
+        originalUserId: j['originalUserId'] as String? ?? '',
+        kind: j['kind'] as String? ?? 'reminder',
+        status: j['status'] as String? ?? 'pending',
+        sharedWithOthers: j['sharedWithOthers'] as bool? ?? false,
+        acceptedByUserId: j['acceptedByUserId'] as String?,
+        responses: (j['responses'] as Map? ?? {})
+            .map((k, v) => MapEntry(k.toString(), v.toString())),
+        responseTimes: (j['responseTimes'] as Map? ?? {})
+            .map((k, v) => MapEntry(k.toString(), v.toString())),
+        scheduledAt: j['scheduledAt'] != null
+            ? DateTime.tryParse(j['scheduledAt'] as String)
+            : null,
         createdAt:
             DateTime.tryParse(j['createdAt'] as String? ?? '') ?? DateTime.now(),
       );
@@ -1181,6 +1345,9 @@ enum NotificationType {
   scheduleChange,
   reminder,
   directMessage,
+  shiftReminder,
+  shiftReminderOwnerAlert,
+  shiftReplacementOffer,
 }
 
 class AppNotification {
@@ -1293,6 +1460,8 @@ class NotificationPrefs {
       case NotificationType.monthlySchedule:
       case NotificationType.swapRequest:
       case NotificationType.scheduleChange:
+      case NotificationType.shiftReminder:
+      case NotificationType.shiftReminderOwnerAlert:
         return schedulePublished;
       case NotificationType.emptySlot:
         return emptySlots;
@@ -1303,6 +1472,7 @@ class NotificationPrefs {
         return invites;
       case NotificationType.absenceAlert:
       case NotificationType.vacantOffer:
+      case NotificationType.shiftReplacementOffer:
         return absences;
       case NotificationType.directMessage:
         return directMessages;

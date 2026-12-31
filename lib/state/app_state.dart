@@ -6,12 +6,13 @@ import 'package:uuid/uuid.dart';
 import '../core/az_dates.dart';
 import '../core/i18n.dart';
 import '../models/models.dart';
+import '../services/local_notification_service.dart';
 import '../services/remote_api.dart';
 import '../services/scheduler.dart';
 import 'seed_data.dart';
 
 class AppState extends ChangeNotifier with WidgetsBindingObserver {
-  static const String _storageKey = 'novbe_app_state_v3';
+  static const String _storageKey = 'novbe_app_state_v5';
   static const _uuid = Uuid();
 
   final RemoteApi _api = RemoteApi();
@@ -60,8 +61,13 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
   List<SwapRequest> _swaps = [];
   List<DirectMessage> _directMessages = [];
   List<AppNotification> _notifications = [];
+  List<ShiftReminderRecord> _shiftReminders = [];
   List<String> _departments = [];
   List<MedicalAvatar> _avatarLibrary = [];
+
+  final Set<String> _knownNotifIds = {};
+  final Set<String> _knownMsgIds = {};
+  bool _baselineLoaded = false;
 
   String? _pendingGmailEmail;
   String? _pendingGmailCode;
@@ -113,6 +119,8 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
   List<RoomInvite> get allInvites => List.unmodifiable(_invites);
   List<RoomJoinRequest> get allJoinRequests => List.unmodifiable(_joinRequests);
   List<SwapRequest> get allSwaps => List.unmodifiable(_swaps);
+  List<ShiftReminderRecord> get allShiftReminders =>
+      List.unmodifiable(_shiftReminders);
   List<String> get departments => List.unmodifiable(_departments);
   List<MedicalAvatar> get avatarLibrary => List.unmodifiable(_avatarLibrary);
 
@@ -162,6 +170,7 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
 
     _initialized = true;
     notifyListeners();
+    await LocalNotificationService.instance.init();
 
     if (_sessionToken != null && _sessionToken!.isNotEmpty) {
       _api.setToken(_sessionToken);
@@ -214,13 +223,16 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
     }
 
     if (res.ok) {
-      _applyServerSnapshot(res.body);
+      _applyServerSnapshot(res.body, fromServer: true);
       await _persist();
     }
     notifyListeners();
   }
 
-  void _applyServerSnapshot(Map<String, dynamic> d) {
+  void _applyServerSnapshot(
+    Map<String, dynamic> d, {
+    bool fromServer = false,
+  }) {
     _platformRules = d['platformRules'] as String? ?? '';
     if (d['departments'] is List) {
       _departments = List<String>.from(d['departments'] as List);
@@ -266,6 +278,65 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
     _notifications = (d['notifications'] as List? ?? [])
         .map((e) => AppNotification.fromJson(e as Map<String, dynamic>))
         .toList();
+    _shiftReminders = (d['shiftReminders'] as List? ?? [])
+        .map((e) => ShiftReminderRecord.fromJson(e as Map<String, dynamic>))
+        .toList();
+
+    final uid = _currentUserId;
+    if (fromServer && uid != null) {
+      // Mark any newly received incoming messages as DELIVERED (double grey tick for sender)
+      final hasUndelivered = _directMessages
+          .any((m) => m.toUserId == uid && m.deliveredAt == null);
+      if (hasUndelivered) {
+        _api.post('/api/messages/delivered', {});
+      }
+
+      if (_baselineLoaded) {
+        for (final n in _notifications) {
+          if (n.recipientId == uid &&
+              !n.isRead &&
+              n.type != NotificationType.directMessage &&
+              !_knownNotifIds.contains(n.id) &&
+              _notifPrefs.allows(n.type)) {
+            LocalNotificationService.instance.showAlert(
+              id: n.id.hashCode,
+              title: n.title,
+              body: n.body,
+              isReminder: n.type == NotificationType.shiftReminder ||
+                  n.type == NotificationType.shiftReplacementOffer ||
+                  n.type == NotificationType.shiftReminderOwnerAlert,
+            );
+          }
+        }
+        for (final m in _directMessages) {
+          if (m.toUserId == uid &&
+              !m.isRead &&
+              !_knownMsgIds.contains(m.id) &&
+              _notifPrefs.directMessages) {
+            final sender = userById(m.fromUserId)?.fullName ?? 'İstifadəçi';
+            LocalNotificationService.instance.showMessage(
+              id: m.id.hashCode,
+              senderName: sender,
+              text: m.body,
+            );
+          }
+        }
+      }
+      _knownNotifIds
+        ..clear()
+        ..addAll(_notifications.map((n) => n.id));
+      _knownMsgIds
+        ..clear()
+        ..addAll(_directMessages.map((m) => m.id));
+      _baselineLoaded = true;
+
+      // Sync exact locked-screen OS alarms for all upcoming published shifts!
+      LocalNotificationService.instance.syncScheduledShiftReminders(
+        userId: uid,
+        rooms: _rooms,
+        assignments: _assignments,
+      );
+    }
   }
 
   void _loadFromJson(Map<String, dynamic> d) {
@@ -277,7 +348,7 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
     _notifPrefs = NotificationPrefs.fromJson(
       (d['notifPrefs'] as Map<String, dynamic>?) ?? {},
     );
-    _applyServerSnapshot(d);
+    _applyServerSnapshot(d, fromServer: false);
   }
 
   Future<void> _persist() async {
@@ -303,6 +374,7 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
         'swaps': _swaps.map((e) => e.toJson()).toList(),
         'directMessages': _directMessages.map((e) => e.toJson()).toList(),
         'notifications': _notifications.map((e) => e.toJson()).toList(),
+        'shiftReminders': _shiftReminders.map((e) => e.toJson()).toList(),
         'departments': _departments,
         'avatarLibrary': _avatarLibrary.map((e) => e.toJson()).toList(),
       };
@@ -418,7 +490,7 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
     required String password,
     required String confirmPassword,
     required String specialty,
-    String facility = 'Mərkəzi Klinika',
+    String facility = '',
     String department = '',
     String phone = '',
     String? avatarId,
@@ -713,10 +785,15 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
     final uid = _currentUserId;
     if (uid == null) return;
     var changed = false;
+    final now = DateTime.now();
     for (var i = 0; i < _directMessages.length; i++) {
       final m = _directMessages[i];
       if (m.fromUserId == otherUserId && m.toUserId == uid && !m.isRead) {
-        _directMessages[i] = m.copyWith(isRead: true);
+        _directMessages[i] = m.copyWith(
+          isRead: true,
+          deliveredAt: m.deliveredAt ?? now,
+          readAt: now,
+        );
         changed = true;
       }
     }
@@ -1123,18 +1200,19 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
   List<Announcement> baseAnnouncements() {
     final uid = _currentUserId;
     final list = _announcements.where((a) {
+      if (a.isStaffSearch && a.roomId.isEmpty) return true;
       final r = roomById(a.roomId);
-      if (r == null) return false;
+      if (r == null) return a.isStaffSearch;
       final isMember = uid != null && r.memberIds.contains(uid);
       if (r.roomType == RoomType.inviteOnly && !isMember) return false;
-      return r.postToAnnouncements || isMember;
+      return a.isStaffSearch || r.postToAnnouncements || isMember;
     }).toList();
     list.sort((a, b) => b.createdAt.compareTo(a.createdAt));
     return list;
   }
 
   void createStaffSearchAnnouncement({
-    required String roomId,
+    String roomId = '',
     required String role,
     required ShiftKind shiftKind,
     required bool neededGenerally,
@@ -1144,22 +1222,23 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
     required String note,
   }) {
     final u = currentUser;
-    final room = roomById(roomId);
-    if (u == null || room == null) return;
+    if (u == null) return;
+    final room = roomId.isNotEmpty ? roomById(roomId) : null;
     final daysText = neededGenerally
         ? 'Ümumiyyətlə növbətçi lazımdır'
         : '${AzDates.monthYear(targetYear, targetMonth)}: ${(List<int>.from(selectedDays)..sort()).join(', ')}';
     final ann = Announcement(
       id: 'ann_${_uuid.v4().substring(0, 8)}',
-      roomId: roomId,
+      roomId: room?.id ?? '',
       authorId: u.id,
-      title: 'İşçi axtarışı: $role (${shiftKind.shortLabel})',
+      title: 'Yeni işçi axtarıram: $role (${shiftKind.shortLabel})',
       body: note.trim().isEmpty ? daysText : '${note.trim()}\n$daysText',
       isStaffSearch: true,
       staffRole: role,
       staffShiftKind: shiftKind,
       staffNeededGenerally: neededGenerally,
-      staffDays: neededGenerally ? const [] : (List<int>.from(selectedDays)..sort()),
+      staffDays:
+          neededGenerally ? const [] : (List<int>.from(selectedDays)..sort()),
       targetYear: targetYear,
       targetMonth: targetMonth,
       createdAt: DateTime.now(),
@@ -1170,14 +1249,19 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
       'id': ann.id,
       'data': ann.toJson(),
     });
-    for (final mid in room.memberIds) {
+    final recipients = room != null
+        ? room.memberIds
+        : _users.map((usr) => usr.id).toList();
+    for (final mid in recipients) {
       if (mid == u.id) continue;
       _pushNotification(
         type: NotificationType.newAnnouncement,
         recipientId: mid,
-        title: '${room.name} — İşçi axtarışı ($role)',
+        title: room != null
+            ? '${room.name} — İşçi axtarışı ($role)'
+            : 'Yeni işçi axtarıram: $role',
         body: '${shiftKind.label} • $daysText',
-        roomId: roomId,
+        roomId: room?.id,
         relatedId: ann.id,
       );
     }
@@ -2177,5 +2261,79 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
   Room? adminInspectRoomInvisibly(String roomId) {
     if (!isCurrentAdmin && !canManageRooms) return null;
     return roomById(roomId);
+  }
+
+  // ---------------- V5 SHIFT REMINDERS & REPLACEMENT FLOW ----------------
+
+  ShiftReminderRecord? reminderById(String id) {
+    for (final r in _shiftReminders) {
+      if (r.id == id) return r;
+    }
+    return null;
+  }
+
+  List<ShiftReminderRecord> remindersForRoom(String roomId) {
+    final list = _shiftReminders.where((r) => r.roomId == roomId).toList();
+    list.sort((a, b) => b.createdAt.compareTo(a.createdAt));
+    return list;
+  }
+
+  Future<String?> updateRoomReminderSettings({
+    required String roomId,
+    required bool enabled,
+    required int hoursBefore,
+    DateTime? exactAt,
+  }) async {
+    final res = await _api.post('/api/rooms/$roomId/reminder-settings', {
+      'reminderEnabled': enabled,
+      'reminderHoursBefore': hoursBefore,
+      'reminderExactAt': exactAt?.toIso8601String(),
+    });
+    if (!res.ok) return res.error ?? 'Xatırlatma ayarları saxlanılmadı.';
+    await refreshFromServer();
+    return null;
+  }
+
+  Future<String?> sendRoomRemindersNow(String roomId) async {
+    final res = await _api.post('/api/rooms/$roomId/send-reminders-now', {});
+    if (!res.ok) return res.error ?? 'Xatırlatma göndərilmədi.';
+    await refreshFromServer();
+    final cnt = res.body['count'] ?? 0;
+    return 'Sent:$cnt';
+  }
+
+  Future<String?> respondToShiftReminder(
+    String reminderId, {
+    required bool coming,
+  }) async {
+    final res = await _api.post('/api/reminders/$reminderId/respond', {
+      'response': coming ? 'coming' : 'cant_come',
+    });
+    if (!res.ok) return res.error ?? 'Cavab göndərilmədi.';
+    await refreshFromServer();
+    return null;
+  }
+
+  Future<String?> shareReminderWithOthers(String reminderId) async {
+    final res = await _api.post('/api/reminders/$reminderId/share', {});
+    if (!res.ok) return res.error ?? 'Paylaşım alınmadı.';
+    await refreshFromServer();
+    return null;
+  }
+
+  Future<String?> requestShiftReplacement(String assignmentId) async {
+    final res = await _api
+        .post('/api/shifts/$assignmentId/request-replacement', {});
+    if (!res.ok) return res.error ?? 'Əvəzetmə sorğusu göndərilmədi.';
+    await refreshFromServer();
+    return null;
+  }
+
+  Future<String?> acceptShiftReplacement(String reminderId) async {
+    final res =
+        await _api.post('/api/reminders/$reminderId/accept-replacement', {});
+    if (!res.ok) return res.error ?? 'Növbə qəbul edilmədi.';
+    await refreshFromServer();
+    return null;
   }
 }

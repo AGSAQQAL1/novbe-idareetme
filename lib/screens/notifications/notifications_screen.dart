@@ -7,6 +7,7 @@ import '../../state/app_state.dart';
 import '../../widgets/common_widgets.dart';
 import '../messages/chat_screen.dart';
 import '../rooms/room_detail_screen.dart';
+import '../rooms/shift_reminder_tracker_screen.dart';
 
 class NotificationsScreen extends StatefulWidget {
   const NotificationsScreen({super.key});
@@ -46,6 +47,9 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
                     Navigator.pop(ctx);
                   },
                 ),
+                _filterChip(ctx, NotificationType.shiftReminder, 'Növbə xatırlatması'),
+                _filterChip(ctx, NotificationType.shiftReplacementOffer, 'Əvəzetmə sorğusu'),
+                _filterChip(ctx, NotificationType.shiftReminderOwnerAlert, 'Cavab izləmə'),
                 _filterChip(ctx, NotificationType.absenceAlert, 'Gələ bilməmə'),
                 _filterChip(ctx, NotificationType.vacantOffer, 'Boş növbə təklifi'),
                 _filterChip(ctx, NotificationType.scheduleChange, 'Cədvəl dəyişikliyi'),
@@ -619,12 +623,20 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
     final isJoinReq = n.type == NotificationType.joinRequest;
     final isDM = n.type == NotificationType.directMessage;
     final isSchedChange = n.type == NotificationType.scheduleChange;
+    final isShiftRem = n.type == NotificationType.shiftReminder;
+    final isOwnerRemAlert = n.type == NotificationType.shiftReminderOwnerAlert;
+    final isReplaceOffer = n.type == NotificationType.shiftReplacementOffer;
 
     final invite =
         isInvite && n.relatedId != null ? state.inviteById(n.relatedId!) : null;
     final joinReq = isJoinReq && n.relatedId != null
         ? state.joinRequestById(n.relatedId!)
         : null;
+    final reminderRec =
+        (isShiftRem || isOwnerRemAlert || isReplaceOffer) && n.relatedId != null
+            ? state.reminderById(n.relatedId!)
+            : null;
+    final myRemResp = reminderRec?.responses[state.currentUserId];
 
     return InkWell(
       borderRadius: BorderRadius.circular(18),
@@ -636,6 +648,12 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
               builder: (_) => ChatScreen(otherUserId: n.relatedId!),
             ),
           );
+        } else if (isOwnerRemAlert && n.roomId != null) {
+          Navigator.of(context).push(
+            MaterialPageRoute(
+              builder: (_) => ShiftReminderTrackerScreen(roomId: n.roomId!),
+            ),
+          );
         }
       },
       child: Container(
@@ -643,17 +661,22 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
         decoration: BoxDecoration(
           color: isConflict
               ? AppColors.redSoft.withValues(alpha: context.isDark ? 0.2 : 1)
-              : isSchedChange
-                  ? AppColors.tealSurface
-                      .withValues(alpha: context.isDark ? 0.2 : 1)
-                  : context.cardBg,
+              : (isShiftRem || isReplaceOffer)
+                  ? AppColors.amberSoft
+                      .withValues(alpha: context.isDark ? 0.18 : 0.7)
+                  : (isSchedChange || isOwnerRemAlert)
+                      ? AppColors.tealSurface
+                          .withValues(alpha: context.isDark ? 0.2 : 1)
+                      : context.cardBg,
           borderRadius: BorderRadius.circular(18),
           border: Border.all(
             color: isConflict
                 ? AppColors.red.withValues(alpha: 0.5)
-                : isSchedChange
-                    ? AppColors.teal.withValues(alpha: 0.45)
-                    : context.softBorder,
+                : (isShiftRem || isReplaceOffer)
+                    ? AppColors.amber.withValues(alpha: 0.55)
+                    : (isSchedChange || isOwnerRemAlert)
+                        ? AppColors.teal.withValues(alpha: 0.45)
+                        : context.softBorder,
           ),
         ),
         child: Column(
@@ -670,14 +693,22 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
                               ? Icons.person_add_outlined
                               : isDM
                                   ? Icons.chat_bubble_outline_rounded
-                                  : isSchedChange
-                                      ? Icons.event_repeat_rounded
-                                      : Icons.info_outline_rounded,
+                                  : isShiftRem
+                                      ? Icons.alarm_rounded
+                                      : isReplaceOffer
+                                          ? Icons.swap_horiz_rounded
+                                          : isOwnerRemAlert
+                                              ? Icons.track_changes_rounded
+                                              : isSchedChange
+                                                  ? Icons.event_repeat_rounded
+                                                  : Icons.info_outline_rounded,
                   color: isConflict
                       ? AppColors.red
-                      : isSchedChange
-                          ? AppColors.teal
-                          : AppColors.primaryBlue,
+                      : (isShiftRem || isReplaceOffer)
+                          ? AppColors.amberCard
+                          : (isSchedChange || isOwnerRemAlert)
+                              ? AppColors.teal
+                              : AppColors.primaryBlue,
                   size: 20,
                 ),
                 const SizedBox(width: 8),
@@ -702,6 +733,192 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
               n.body,
               style: TextStyle(fontSize: 13, color: context.mutedText),
             ),
+            if (isShiftRem && reminderRec != null) ...[
+              const SizedBox(height: 10),
+              if (myRemResp != null)
+                StatusPill(
+                  text: myRemResp == 'coming'
+                      ? 'Cavabınız: Növbəyə gələ biləcəm'
+                      : 'Cavabınız: Gələ bilməyəcəm',
+                  bgColor: myRemResp == 'coming'
+                      ? AppColors.greenSoft
+                      : AppColors.redSoft,
+                  textColor: myRemResp == 'coming'
+                      ? AppColors.green
+                      : AppColors.red,
+                )
+              else
+                Row(
+                  children: [
+                    Expanded(
+                      child: ElevatedButton(
+                        onPressed: () async {
+                          final err = await state.respondToShiftReminder(
+                            reminderRec.id,
+                            coming: true,
+                          );
+                          state.markNotificationRead(n.id);
+                          if (!mounted) return;
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            SnackBar(
+                              content: Text(err ??
+                                  'Təsdiq edildi! Otaq sahibinə bildiriş göndərildi.'),
+                            ),
+                          );
+                        },
+                        style: ElevatedButton.styleFrom(
+                          backgroundColor: AppColors.green,
+                          minimumSize: const Size(0, 40),
+                        ),
+                        child: const Text('Növbəyə gələ biləcəm',
+                            style: TextStyle(fontSize: 12)),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: ElevatedButton(
+                        onPressed: () async {
+                          final err = await state.respondToShiftReminder(
+                            reminderRec.id,
+                            coming: false,
+                          );
+                          state.markNotificationRead(n.id);
+                          if (!mounted) return;
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            SnackBar(
+                              content: Text(err ??
+                                  'Otaq sahibinə gələ bilməyəcəyiniz bildirildi.'),
+                            ),
+                          );
+                        },
+                        style: ElevatedButton.styleFrom(
+                          backgroundColor: AppColors.red,
+                          minimumSize: const Size(0, 40),
+                        ),
+                        child: const Text('Gələ bilməyəcəm',
+                            style: TextStyle(fontSize: 12)),
+                      ),
+                    ),
+                  ],
+                ),
+            ],
+            if (isOwnerRemAlert && reminderRec != null) ...[
+              const SizedBox(height: 10),
+              Wrap(
+                spacing: 8,
+                runSpacing: 6,
+                children: [
+                  if (reminderRec.status == 'cant_come' &&
+                      !reminderRec.sharedWithOthers)
+                    ElevatedButton.icon(
+                      onPressed: () async {
+                        final err = await state
+                            .shareReminderWithOthers(reminderRec.id);
+                        state.markNotificationRead(n.id);
+                        if (!mounted) return;
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          SnackBar(
+                            content: Text(err ??
+                                'Sorğu digər iştirakçılara göndərildi!'),
+                          ),
+                        );
+                      },
+                      icon: const Icon(Icons.share_rounded, size: 16),
+                      label: const Text('Digərləri ilə paylaş',
+                          style: TextStyle(fontSize: 12.5)),
+                      style: ElevatedButton.styleFrom(
+                        backgroundColor: AppColors.primaryBlue,
+                        minimumSize: const Size(0, 38),
+                      ),
+                    ),
+                  if (n.roomId != null)
+                    OutlinedButton.icon(
+                      onPressed: () {
+                        state.markNotificationRead(n.id);
+                        Navigator.of(context).push(
+                          MaterialPageRoute(
+                            builder: (_) => ShiftReminderTrackerScreen(
+                                roomId: n.roomId!),
+                          ),
+                        );
+                      },
+                      icon: const Icon(Icons.visibility_outlined, size: 16),
+                      label: const Text('İzləmə paneli',
+                          style: TextStyle(fontSize: 12.5)),
+                      style: OutlinedButton.styleFrom(
+                        minimumSize: const Size(0, 38),
+                      ),
+                    ),
+                ],
+              ),
+            ],
+            if (isReplaceOffer && reminderRec != null) ...[
+              const SizedBox(height: 10),
+              if (reminderRec.status == 'replaced')
+                StatusPill(
+                  text:
+                      'Qəbul edilib (${state.userById(reminderRec.acceptedByUserId ?? '')?.fullName ?? 'Əməkdaş'})',
+                  bgColor: AppColors.greenSoft,
+                  textColor: AppColors.green,
+                )
+              else if (myRemResp == 'cant_come')
+                const StatusPill(
+                  text: 'Cavabınız: Gələ bilməyəcəm',
+                  bgColor: AppColors.redSoft,
+                  textColor: AppColors.red,
+                )
+              else if (reminderRec.originalUserId != state.currentUserId)
+                Row(
+                  children: [
+                    Expanded(
+                      child: ElevatedButton(
+                        onPressed: () async {
+                          final err = await state
+                              .acceptShiftReplacement(reminderRec.id);
+                          state.markNotificationRead(n.id);
+                          if (!mounted) return;
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            SnackBar(
+                              content: Text(err ??
+                                  'Təsdiqləndi! Növbə avtomatik sizin adınıza keçirildi.'),
+                            ),
+                          );
+                        },
+                        style: ElevatedButton.styleFrom(
+                          backgroundColor: AppColors.green,
+                          minimumSize: const Size(0, 40),
+                        ),
+                        child: const Text('Gələ biləcəm (qəbul et)',
+                            style: TextStyle(fontSize: 12)),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: OutlinedButton(
+                        onPressed: () async {
+                          final err = await state.respondToShiftReminder(
+                            reminderRec.id,
+                            coming: false,
+                          );
+                          state.markNotificationRead(n.id);
+                          if (!mounted) return;
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            SnackBar(
+                              content: Text(err ??
+                                  'Cavabınız otaq sahibinə göndərildi.'),
+                            ),
+                          );
+                        },
+                        style: OutlinedButton.styleFrom(
+                          minimumSize: const Size(0, 40),
+                        ),
+                        child: const Text('Gələ bilməyəcəm',
+                            style: TextStyle(fontSize: 12)),
+                      ),
+                    ),
+                  ],
+                ),
+            ],
             if (invite != null && invite.status == InviteStatus.pending) ...[
               const SizedBox(height: 10),
               Row(

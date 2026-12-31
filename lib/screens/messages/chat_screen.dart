@@ -211,14 +211,31 @@ class _ChatScreenState extends State<ChatScreen> {
                                 ),
                               ),
                               const SizedBox(height: 3),
-                              Text(
-                                AzDates.relativeTime(m.createdAt),
-                                style: TextStyle(
-                                  fontSize: 10,
-                                  color: isMine
-                                      ? Colors.white70
-                                      : context.mutedText,
-                                ),
+                              Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Text(
+                                    AzDates.relativeTime(m.createdAt),
+                                    style: TextStyle(
+                                      fontSize: 10,
+                                      color: isMine
+                                          ? Colors.white70
+                                          : context.mutedText,
+                                    ),
+                                  ),
+                                  if (isMine) ...[
+                                    const SizedBox(width: 4),
+                                    Icon(
+                                      m.deliveryStatus == 'sent'
+                                          ? Icons.done_rounded
+                                          : Icons.done_all_rounded,
+                                      size: 14,
+                                      color: m.deliveryStatus == 'read'
+                                          ? const Color(0xFF4ADE80)
+                                          : Colors.white70,
+                                    ),
+                                  ],
+                                ],
                               ),
                             ],
                           ),

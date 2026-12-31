@@ -199,8 +199,8 @@ app.post('/api/auth/register', async (req, res) => {
       lastName = '',
       email = '',
       password = '',
-      specialty = 'Həkim',
-      facility = 'Mərkəzi Klinika',
+      specialty = '',
+      facility = '',
       department = '',
       phone = '',
       avatarId = 'av_doctor',
@@ -244,7 +244,7 @@ app.post('/api/auth/register', async (req, res) => {
       email: em,
       emailVerified: false,
       phone: String(phone).trim(),
-      specialty: String(specialty).trim() || 'Digər',
+      specialty: String(specialty).trim(),
       facility: String(facility).trim(),
       department: String(department).trim(),
       avatarId,
@@ -334,6 +334,7 @@ app.get('/api/bootstrap', requireAuth, async (req, res) => {
       swaps,
       directMessages,
       notifications,
+      shiftReminders,
     ] = await Promise.all([
       db.collection('meta').doc('platform').get(),
       fetchCollection('users'),
@@ -348,6 +349,7 @@ app.get('/api/bootstrap', requireAuth, async (req, res) => {
       fetchCollection('swaps'),
       fetchCollection('directMessages'),
       fetchCollection('notifications'),
+      fetchCollection('shiftReminders'),
     ]);
 
     const meta = metaSnap.exists
@@ -378,6 +380,7 @@ app.get('/api/bootstrap', requireAuth, async (req, res) => {
       swaps,
       directMessages: myDMs,
       notifications: myNotifs,
+      shiftReminders,
     });
   } catch (e) {
     console.error('bootstrap error', e);
@@ -434,7 +437,7 @@ app.post('/api/me/verify-email', requireAuth, async (req, res) => {
   res.json({ ok: true });
 });
 
-// ---------- Direct Messaging (Server-enforced 3-tier privacy & blocks) ----------
+// ---------- Direct Messaging (Server-enforced 3-tier privacy, blocks & WhatsApp status ticks) ----------
 // NOTE: Direct messages do NOT push into the bell notification panel;
 // they aggregate directly on the Home screen message icon badge.
 app.post('/api/messages', requireAuth, async (req, res) => {
@@ -468,13 +471,18 @@ app.post('/api/messages', requireAuth, async (req, res) => {
       }
     }
 
+    const nowIso = new Date().toISOString();
+    const targetSockets = socketsByUser.get(target.id);
+    const isTargetConnected = Boolean(targetSockets && targetSockets.size > 0);
     const msg = {
       id: `dm_${crypto.randomBytes(6).toString('hex')}`,
       fromUserId: me.id,
       toUserId: target.id,
       body: text,
       isRead: false,
-      createdAt: new Date().toISOString(),
+      deliveredAt: isTargetConnected ? nowIso : null,
+      readAt: null,
+      createdAt: nowIso,
     };
     await db.collection('directMessages').doc(msg.id).set(msg);
     broadcast({ type: 'sync', scope: 'messages', users: [me.id, target.id] });
@@ -485,6 +493,34 @@ app.post('/api/messages', requireAuth, async (req, res) => {
   }
 });
 
+app.post('/api/messages/delivered', requireAuth, async (req, res) => {
+  try {
+    const snap = await db.collection('directMessages')
+      .where('toUserId', '==', req.user.id)
+      .get();
+    const nowIso = new Date().toISOString();
+    const batch = db.batch();
+    let count = 0;
+    const senders = new Set();
+    for (const d of snap.docs) {
+      const data = d.data();
+      if (!data.deliveredAt) {
+        batch.update(d.ref, { deliveredAt: nowIso });
+        senders.add(data.fromUserId);
+        count++;
+      }
+    }
+    if (count > 0) {
+      await batch.commit();
+      broadcast({ type: 'sync', scope: 'messages', users: [req.user.id, ...senders] });
+    }
+    res.json({ ok: true, count });
+  } catch (e) {
+    console.error('delivered error', e);
+    res.status(500).json({ error: 'Çatdırılma statusu yenilənmədi.' });
+  }
+});
+
 app.post('/api/messages/read', requireAuth, async (req, res) => {
   const otherId = String(req.body?.otherUserId || '');
   const snap = await db.collection('directMessages')
@@ -492,9 +528,20 @@ app.post('/api/messages/read', requireAuth, async (req, res) => {
     .where('toUserId', '==', req.user.id)
     .where('isRead', '==', false)
     .get();
-  const batch = db.batch();
-  snap.docs.forEach((d) => batch.update(d.ref, { isRead: true }));
-  await batch.commit();
+  if (!snap.empty) {
+    const nowIso = new Date().toISOString();
+    const batch = db.batch();
+    snap.docs.forEach((d) => {
+      const data = d.data();
+      batch.update(d.ref, {
+        isRead: true,
+        readAt: nowIso,
+        deliveredAt: data.deliveredAt || nowIso,
+      });
+    });
+    await batch.commit();
+    broadcast({ type: 'sync', scope: 'messages', users: [otherId, req.user.id] });
+  }
   res.json({ ok: true });
 });
 
@@ -519,6 +566,9 @@ app.post('/api/rooms', requireAuth, async (req, res) => {
     avatarId: r.avatarId || null,
     roomImageBase64: r.roomImageBase64 || null,
     colorValue: typeof r.colorValue === 'number' ? r.colorValue : 0xFF2F80ED,
+    reminderEnabled: Boolean(r.reminderEnabled),
+    reminderHoursBefore: typeof r.reminderHoursBefore === 'number' ? r.reminderHoursBefore : 2,
+    reminderExactAt: r.reminderExactAt || null,
     ownerId: req.user.id,
     memberIds: [req.user.id],
     moderatorIds: [],
@@ -605,7 +655,7 @@ app.post('/api/sync/batch', requireAuth, async (req, res) => {
           return res.status(403).json({ error: 'İcazəniz yoxdur.' });
         }
         const patch = {};
-        for (const k of ['name', 'hospitalName', 'cityDistrict', 'category', 'rolePosition', 'note', 'shiftKind', 'avatarId', 'roomImageBase64', 'colorValue', 'iconKey', 'roomType', 'memberIds', 'moderatorIds', 'blockedUserIds', 'postToAnnouncements']) {
+        for (const k of ['name', 'hospitalName', 'cityDistrict', 'category', 'rolePosition', 'note', 'shiftKind', 'avatarId', 'roomImageBase64', 'colorValue', 'iconKey', 'roomType', 'memberIds', 'moderatorIds', 'blockedUserIds', 'postToAnnouncements', 'reminderEnabled', 'reminderHoursBefore', 'reminderExactAt']) {
           if (payload[k] !== undefined) patch[k] = payload[k];
         }
         if (payload.newPassword && payload.newPassword.trim()) {
@@ -649,7 +699,7 @@ app.post('/api/sync/batch', requireAuth, async (req, res) => {
       }
       case 'set_doc': {
         const { collection, id, data } = payload;
-        const allowed = ['announcements', 'availabilities', 'configs', 'assignments', 'absenceAlerts', 'invites', 'joinRequests', 'swaps', 'notifications'];
+        const allowed = ['announcements', 'availabilities', 'configs', 'assignments', 'absenceAlerts', 'invites', 'joinRequests', 'swaps', 'notifications', 'shiftReminders'];
         if (!allowed.includes(collection) || !id) {
           return res.status(400).json({ error: 'Yanlış əməliyyat.' });
         }
@@ -723,6 +773,408 @@ app.post('/api/sync/batch', requireAuth, async (req, res) => {
     res.status(500).json({ error: 'Server sinxronizasiya xətası.' });
   }
 });
+
+// ---------- Shift Reminders & Atomic Replacement Flow (v5) ----------
+function formatDateAz(year, month, day) {
+  return `${String(day).padStart(2, '0')}.${String(month).padStart(2, '0')}.${year}`;
+}
+
+function shiftStartDateTime(a) {
+  const parts = String(a.startTime || '09:00').split(':');
+  const hh = parseInt(parts[0], 10) || 9;
+  const mm = parseInt(parts[1], 10) || 0;
+  return new Date(a.year, a.month - 1, a.day, hh, mm, 0);
+}
+
+async function createAndSendShiftReminder(room, assignment, scheduledAtIso) {
+  const recId = `sr_${assignment.id}`;
+  const ref = db.collection('shiftReminders').doc(recId);
+  const existing = await ref.get();
+  if (existing.exists) return null; // avoid duplicate scheduled reminders for same shift
+
+  const dateStr = formatDateAz(assignment.year, assignment.month, assignment.day);
+  const shiftLabel = `${assignment.shiftKind === 'night' ? 'Gecə' : 'Gündüz'} (${assignment.startTime || '09:00'} - ${assignment.endTime || '18:00'})`;
+  const rec = {
+    id: recId,
+    roomId: room.id,
+    assignmentId: assignment.id,
+    year: assignment.year,
+    month: assignment.month,
+    day: assignment.day,
+    shiftLabel,
+    originalUserId: assignment.userId,
+    kind: 'reminder',
+    status: 'pending',
+    sharedWithOthers: false,
+    acceptedByUserId: null,
+    responses: {},
+    responseTimes: {},
+    scheduledAt: scheduledAtIso || new Date().toISOString(),
+    createdAt: new Date().toISOString(),
+  };
+  await ref.set(rec);
+  await pushNotif({
+    type: 'shiftReminder',
+    recipientId: assignment.userId,
+    title: `Növbə xatırlatması: ${room.name}`,
+    body: `${dateStr} • ${shiftLabel} növbəniz yaxınlaşır. Gələ biləcəksinizmi?`,
+    roomId: room.id,
+    relatedId: rec.id,
+  });
+  return rec;
+}
+
+app.post('/api/rooms/:id/reminder-settings', requireAuth, async (req, res) => {
+  try {
+    const ref = db.collection('rooms').doc(req.params.id);
+    const snap = await ref.get();
+    if (!snap.exists) return res.status(404).json({ error: 'Otaq tapılmadı.' });
+    const room = snap.data();
+    const isAllowed = room.ownerId === req.user.id || (room.moderatorIds || []).includes(req.user.id) || req.user.isAdmin;
+    if (!isAllowed) return res.status(403).json({ error: 'Yalnız otaq sahibi xatırlatma vaxtını təyin edə bilər.' });
+
+    const { reminderEnabled, reminderHoursBefore, reminderExactAt, sendNowAssignmentId } = req.body || {};
+    const patch = {
+      reminderEnabled: Boolean(reminderEnabled),
+      reminderHoursBefore: Math.max(0, Number(reminderHoursBefore ?? 2)),
+      reminderExactAt: reminderExactAt || null,
+    };
+    await ref.set(patch, { merge: true });
+
+    let created = 0;
+    if (sendNowAssignmentId) {
+      const aSnap = await db.collection('assignments').doc(String(sendNowAssignmentId)).get();
+      if (aSnap.exists && aSnap.data().userId) {
+        await createAndSendShiftReminder({ ...room, ...patch }, aSnap.data(), new Date().toISOString());
+        created++;
+      }
+    }
+    broadcast({ type: 'sync', scope: 'reminders' });
+    res.json({ ok: true, created, settings: patch });
+  } catch (e) {
+    console.error('reminder settings error', e);
+    res.status(500).json({ error: 'Xatırlatma ayarları saxlanılmadı.' });
+  }
+});
+
+app.post('/api/rooms/:id/send-reminders-now', requireAuth, async (req, res) => {
+  try {
+    const rSnap = await db.collection('rooms').doc(req.params.id).get();
+    if (!rSnap.exists) return res.status(404).json({ error: 'Otaq tapılmadı.' });
+    const room = rSnap.data();
+    const isAllowed = room.ownerId === req.user.id || (room.moderatorIds || []).includes(req.user.id) || req.user.isAdmin;
+    if (!isAllowed) return res.status(403).json({ error: 'İcazəniz yoxdur.' });
+
+    const aSnap = await db.collection('assignments').where('roomId', '==', room.id).get();
+    const now = new Date();
+    let count = 0;
+    for (const d of aSnap.docs) {
+      const a = d.data();
+      if (!a.userId || !a.isPublished) continue;
+      const dt = shiftStartDateTime(a);
+      if (dt >= new Date(now.getTime() - 6 * 3600 * 1000)) {
+        const recId = `sr_${a.id}`;
+        const dateStr = formatDateAz(a.year, a.month, a.day);
+        const shiftLabel = `${a.shiftKind === 'night' ? 'Gecə' : 'Gündüz'} (${a.startTime || '09:00'} - ${a.endTime || '18:00'})`;
+        const recRef = db.collection('shiftReminders').doc(recId);
+        const recSnap = await recRef.get();
+        if (!recSnap.exists) {
+          await recRef.set({
+            id: recId,
+            roomId: room.id,
+            assignmentId: a.id,
+            year: a.year,
+            month: a.month,
+            day: a.day,
+            shiftLabel,
+            originalUserId: a.userId,
+            kind: 'reminder',
+            status: 'pending',
+            sharedWithOthers: false,
+            acceptedByUserId: null,
+            responses: {},
+            responseTimes: {},
+            scheduledAt: now.toISOString(),
+            createdAt: now.toISOString(),
+          });
+        }
+        await pushNotif({
+          type: 'shiftReminder',
+          recipientId: a.userId,
+          title: `Növbə xatırlatması: ${room.name}`,
+          body: `${dateStr} • ${shiftLabel} növbəniz üçün cavab verin: gələ biləcəksinizmi?`,
+          roomId: room.id,
+          relatedId: recId,
+        });
+        count++;
+      }
+    }
+    broadcast({ type: 'sync', scope: 'reminders' });
+    res.json({ ok: true, count });
+  } catch (e) {
+    console.error('send-reminders-now error', e);
+    res.status(500).json({ error: 'Xatırlatma göndərilmədi.' });
+  }
+});
+
+// Member responds "coming" or "cant_come" to either a scheduled reminder OR a shared replacement offer
+app.post('/api/reminders/:id/respond', requireAuth, async (req, res) => {
+  try {
+    const response = req.body?.response === 'coming' ? 'coming' : 'cant_come';
+    const me = req.user;
+    const recRef = db.collection('shiftReminders').doc(req.params.id);
+    const recSnap = await recRef.get();
+    if (!recSnap.exists) return res.status(404).json({ error: 'Xatırlatma tapılmadı.' });
+    const rec = recSnap.data();
+    const rSnap = await db.collection('rooms').doc(rec.roomId).get();
+    const room = rSnap.exists ? rSnap.data() : null;
+    if (!room) return res.status(404).json({ error: 'Otaq tapılmadı.' });
+
+    const nowIso = new Date().toISOString();
+    const dateStr = formatDateAz(rec.year, rec.month, rec.day);
+    const responses = { ...(rec.responses || {}), [me.id]: response };
+    const responseTimes = { ...(rec.responseTimes || {}), [me.id]: nowIso };
+    const meName = `${me.firstName} ${me.lastName}`.trim();
+
+    if (rec.originalUserId === me.id && !rec.sharedWithOthers) {
+      // Original assigned member responding to their reminder
+      const nextStatus = response === 'coming' ? 'confirmed' : 'cant_come';
+      await recRef.set({ status: nextStatus, responses, responseTimes }, { merge: true });
+      await pushNotif({
+        type: 'shiftReminderOwnerAlert',
+        recipientId: room.ownerId,
+        title: response === 'coming'
+          ? `Təsdiq: ${meName} növbəyə gələcək`
+          : `Diqqət: ${meName} növbəyə gələ bilməyəcək`,
+        body: response === 'coming'
+          ? `${meName} (${room.name}, ${dateStr}) növbəsinə gələ biləcəyini təsdiqlədi.`
+          : `${meName} (${room.name}, ${dateStr}) növbəsinə gələ bilməyəcək. "Digərləri ilə paylaş" seçimi aktivdir.`,
+        roomId: room.id,
+        relatedId: rec.id,
+      });
+    } else {
+      // Other member responding to a shared reminder or replacement offer
+      await recRef.set({ responses, responseTimes }, { merge: true });
+      await pushNotif({
+        type: 'shiftReminderOwnerAlert',
+        recipientId: room.ownerId,
+        title: response === 'coming'
+          ? `Əvəzetmə cavabı: ${meName} gələ biləcək`
+          : `Əvəzetmə cavabı: ${meName} gələ bilməyəcək`,
+        body: `${meName} (${room.name}, ${dateStr} • ${rec.shiftLabel}): ${response === 'coming' ? 'Gələ biləcəm!' : 'Gələ bilməyəcəm.'}`,
+        roomId: room.id,
+        relatedId: rec.id,
+      });
+    }
+
+    broadcast({ type: 'sync', scope: 'reminders' });
+    res.json({ ok: true, status: response });
+  } catch (e) {
+    console.error('reminder respond error', e);
+    res.status(500).json({ error: 'Cavab göndərilmədi.' });
+  }
+});
+
+// Room owner confirms "Digərləri ilə paylaş"
+app.post('/api/reminders/:id/share', requireAuth, async (req, res) => {
+  try {
+    const recRef = db.collection('shiftReminders').doc(req.params.id);
+    const recSnap = await recRef.get();
+    if (!recSnap.exists) return res.status(404).json({ error: 'Qeyd tapılmadı.' });
+    const rec = recSnap.data();
+    const rSnap = await db.collection('rooms').doc(rec.roomId).get();
+    if (!rSnap.exists) return res.status(404).json({ error: 'Otaq tapılmadı.' });
+    const room = rSnap.data();
+    const isAllowed = room.ownerId === req.user.id || (room.moderatorIds || []).includes(req.user.id) || req.user.isAdmin;
+    if (!isAllowed) return res.status(403).json({ error: 'İcazəniz yoxdur.' });
+
+    await recRef.set({ sharedWithOthers: true, status: 'shared' }, { merge: true });
+    const dateStr = formatDateAz(rec.year, rec.month, rec.day);
+    const origSnap = await db.collection('users').doc(rec.originalUserId).get();
+    const origName = origSnap.exists ? `${origSnap.data().firstName} ${origSnap.data().lastName}` : 'Əməkdaş';
+
+    for (const mid of (room.memberIds || [])) {
+      if (mid === rec.originalUserId) continue;
+      await pushNotif({
+        type: 'shiftReplacementOffer',
+        recipientId: mid,
+        title: `Əvəzetmə sorğusu (${room.name})`,
+        body: `${origName} ${dateStr} (${rec.shiftLabel}) növbəsinə gələ bilməyəcək. Əvəz edə bilərsinizmi?`,
+        roomId: room.id,
+        relatedId: rec.id,
+      });
+    }
+    broadcast({ type: 'sync', scope: 'reminders' });
+    res.json({ ok: true });
+  } catch (e) {
+    console.error('reminder share error', e);
+    res.status(500).json({ error: 'Paylaşım alınmadı.' });
+  }
+});
+
+// Member-initiated "bu növbəyə çıxa bilmirəm, əvəz edən axtarıram" at ANY time
+app.post('/api/shifts/:assignmentId/request-replacement', requireAuth, async (req, res) => {
+  try {
+    const me = req.user;
+    const aSnap = await db.collection('assignments').doc(req.params.assignmentId).get();
+    if (!aSnap.exists) return res.status(404).json({ error: 'Növbə tapılmadı.' });
+    const a = aSnap.data();
+    if (a.userId !== me.id) return res.status(403).json({ error: 'Yalnız öz təsdiqlənmiş növbəniz üçün sorğu göndərə bilərsiniz.' });
+    const rSnap = await db.collection('rooms').doc(a.roomId).get();
+    if (!rSnap.exists) return res.status(404).json({ error: 'Otaq tapılmadı.' });
+    const room = rSnap.data();
+
+    const nowIso = new Date().toISOString();
+    const dateStr = formatDateAz(a.year, a.month, a.day);
+    const shiftLabel = `${a.shiftKind === 'night' ? 'Gecə' : 'Gündüz'} (${a.startTime || '09:00'} - ${a.endTime || '18:00'})`;
+    const recId = `rep_${a.id}_${Date.now()}`;
+    const rec = {
+      id: recId,
+      roomId: room.id,
+      assignmentId: a.id,
+      year: a.year,
+      month: a.month,
+      day: a.day,
+      shiftLabel,
+      originalUserId: me.id,
+      kind: 'replacement',
+      status: 'shared',
+      sharedWithOthers: true,
+      acceptedByUserId: null,
+      responses: { [me.id]: 'cant_come' },
+      responseTimes: { [me.id]: nowIso },
+      scheduledAt: nowIso,
+      createdAt: nowIso,
+    };
+    await db.collection('shiftReminders').doc(recId).set(rec);
+    await db.collection('assignments').doc(a.id).set({ markedAbsent: true, absentUserId: me.id }, { merge: true });
+
+    const meName = `${me.firstName} ${me.lastName}`.trim();
+    // Notify room owner AND all other members in the room
+    const recipients = new Set([room.ownerId, ...(room.memberIds || [])]);
+    recipients.delete(me.id);
+    for (const rid of recipients) {
+      await pushNotif({
+        type: 'shiftReplacementOffer',
+        recipientId: rid,
+        title: `Əvəz edən axtarılır: ${room.name}`,
+        body: `${meName} ${dateStr} (${shiftLabel}) növbəsinə çıxa bilmir, əvəz edən axtarır. İlk qəbul edən növbəni avtomatik alacaq.`,
+        roomId: room.id,
+        relatedId: recId,
+      });
+    }
+    broadcast({ type: 'sync', scope: 'reminders' });
+    res.status(201).json({ ok: true, reminder: rec });
+  } catch (e) {
+    console.error('request-replacement error', e);
+    res.status(500).json({ error: 'Əvəzetmə sorğusu göndərilmədi.' });
+  }
+});
+
+// ATOMIC First-Accept automatic shift reassignment (zero race conditions!)
+app.post('/api/reminders/:id/accept-replacement', requireAuth, async (req, res) => {
+  try {
+    const me = req.user;
+    const recRef = db.collection('shiftReminders').doc(req.params.id);
+    const result = await db.runTransaction(async (tx) => {
+      const recSnap = await tx.get(recRef);
+      if (!recSnap.exists) throw { code: 404, msg: 'Sorğu tapılmadı.' };
+      const rec = recSnap.data();
+      if (rec.status === 'replaced' && rec.acceptedByUserId) {
+        throw { code: 409, msg: 'Bu növbə artıq başqa əməkdaş tərəfindən qəbul edilib.' };
+      }
+      if (rec.originalUserId === me.id) {
+        throw { code: 400, msg: 'Öz sorğunuzu əvəz edə bilməzsiniz.' };
+      }
+      const aRef = db.collection('assignments').doc(rec.assignmentId);
+      const aSnap = await tx.get(aRef);
+      if (!aSnap.exists) throw { code: 404, msg: 'Növbə tapılmadı.' };
+
+      const nowIso = new Date().toISOString();
+      const responses = { ...(rec.responses || {}), [me.id]: 'coming' };
+      const responseTimes = { ...(rec.responseTimes || {}), [me.id]: nowIso };
+
+      tx.set(recRef, {
+        status: 'replaced',
+        acceptedByUserId: me.id,
+        responses,
+        responseTimes,
+      }, { merge: true });
+      tx.set(aRef, {
+        userId: me.id,
+        markedAbsent: false,
+        absentUserId: null,
+      }, { merge: true });
+      return rec;
+    });
+
+    const rSnap = await db.collection('rooms').doc(result.roomId).get();
+    const room = rSnap.exists ? rSnap.data() : { id: result.roomId, name: 'Otaq', ownerId: '' };
+    const origSnap = await db.collection('users').doc(result.originalUserId).get();
+    const origName = origSnap.exists ? `${origSnap.data().firstName} ${origSnap.data().lastName}` : 'Əməkdaş';
+    const meName = `${me.firstName} ${me.lastName}`.trim();
+    const dateStr = formatDateAz(result.year, result.month, result.day);
+
+    // Notify room owner immediately about automatic shift swap
+    if (room.ownerId) {
+      await pushNotif({
+        type: 'shiftReminderOwnerAlert',
+        recipientId: room.ownerId,
+        title: `Növbə avtomatik dəyişdirildi (${room.name})`,
+        body: `${dateStr} (${result.shiftLabel}) növbəsi avtomatik olaraq ${origName} → ${meName} adına keçirildi.`,
+        roomId: room.id,
+        relatedId: result.id,
+      });
+    }
+    // Notify original user too
+    await pushNotif({
+      type: 'scheduleChange',
+      recipientId: result.originalUserId,
+      title: `Əvəz edən tapıldı (${room.name})`,
+      body: `${dateStr} tarixli növbənizi ${meName} qəbul etdi və növbə avtomatik ona keçdi.`,
+      roomId: room.id,
+      relatedId: result.id,
+    });
+
+    broadcast({ type: 'sync', scope: 'reminders' });
+    res.json({ ok: true, acceptedByUserId: me.id });
+  } catch (e) {
+    if (e && e.code && e.msg) return res.status(e.code).json({ error: e.msg });
+    console.error('accept-replacement error', e);
+    res.status(500).json({ error: 'Növbə dəyişdirilmədi.' });
+  }
+});
+
+// Background scheduled reminder scanner (runs every 60s)
+setInterval(async () => {
+  try {
+    const rooms = await fetchCollection('rooms');
+    const enabledRooms = rooms.filter((r) => r.reminderEnabled);
+    if (enabledRooms.length === 0) return;
+    const assignments = await fetchCollection('assignments');
+    const now = new Date();
+    let sent = 0;
+    for (const room of enabledRooms) {
+      const exactTime = room.reminderExactAt ? new Date(room.reminderExactAt) : null;
+      const hoursBefore = Number(room.reminderHoursBefore ?? 2);
+      for (const a of assignments) {
+        if (a.roomId !== room.id || !a.isPublished || !a.userId) continue;
+        const shiftDt = shiftStartDateTime(a);
+        if (shiftDt < now) continue; // skip past shifts
+        const triggerDt = exactTime
+          ? exactTime
+          : new Date(shiftDt.getTime() - hoursBefore * 3600 * 1000);
+        if (now >= triggerDt) {
+          const rec = await createAndSendShiftReminder(room, a, triggerDt.toISOString());
+          if (rec) sent++;
+        }
+      }
+    }
+    if (sent > 0) broadcast({ type: 'sync', scope: 'reminders' });
+  } catch (e) {
+    console.error('reminder scanner error', e.message);
+  }
+}, 60000).unref();
 
 // Start server after verifying Firestore seed
 server.listen(PORT, '0.0.0.0', async () => {

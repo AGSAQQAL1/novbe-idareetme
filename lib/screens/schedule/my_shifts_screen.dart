@@ -178,11 +178,31 @@ class _MyShiftsScreenState extends State<MyShiftsScreen> {
                                     'Gələ bilməmə barədə otaq sahibinə və iştirakçılara xəbər verildi.'),
                               ),
                             );
+                          } else if (v == 'replace') {
+                            state.requestShiftReplacement(s.id).then((err) {
+                              if (!context.mounted) return;
+                              ScaffoldMessenger.of(context).showSnackBar(
+                                SnackBar(
+                                  content: Text(err ??
+                                      'Əvəzetmə sorğusu otaq sahibinə və bütün iştirakçılara göndərildi! İlk qəbul edən növbəni avtomatik alacaq.'),
+                                ),
+                              );
+                            });
                           }
                         },
                         itemBuilder: (_) => const [
                           PopupMenuItem(
                               value: 'open', child: Text('Otağa keç')),
+                          PopupMenuItem(
+                            value: 'replace',
+                            child: Text(
+                              'Əvəz edən axtarıram',
+                              style: TextStyle(
+                                color: AppColors.amberCard,
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
+                          ),
                           PopupMenuItem(
                             value: 'absent',
                             child: Text('Gələ bilmirəm',

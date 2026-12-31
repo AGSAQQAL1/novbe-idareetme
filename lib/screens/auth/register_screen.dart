@@ -53,10 +53,8 @@ class _RegisterScreenState extends State<RegisterScreen> {
       return;
     }
     final spec = _selectedSpecialty == 'Digər'
-        ? (_customSpecCtrl.text.trim().isEmpty
-            ? 'Digər'
-            : _customSpecCtrl.text.trim())
-        : (_selectedSpecialty ?? 'Həkim');
+        ? _customSpecCtrl.text.trim()
+        : (_selectedSpecialty ?? '');
 
     setState(() {
       _loading = true;

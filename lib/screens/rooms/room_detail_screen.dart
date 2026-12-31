@@ -8,6 +8,7 @@ import '../../services/scheduler.dart';
 import '../../state/app_state.dart';
 import '../../widgets/avatar_picker.dart';
 import '../../widgets/common_widgets.dart';
+import 'shift_reminder_tracker_screen.dart';
 
 class RoomDetailScreen extends StatefulWidget {
   final String roomId;
@@ -348,6 +349,16 @@ class _RoomDetailScreenState extends State<RoomDetailScreen>
           ],
         ),
         actions: [
+          if (room.isOwnerOrModerator(user.id) || state.isCurrentAdmin)
+            IconButton(
+              tooltip: 'Növbəni xatırlat və İzləmə',
+              icon: const Icon(Icons.alarm_rounded),
+              onPressed: () => Navigator.of(context).push(
+                MaterialPageRoute(
+                  builder: (_) => ShiftReminderTrackerScreen(roomId: room.id),
+                ),
+              ),
+            ),
           if (canEditRoom || canLeave)
             PopupMenuButton<String>(
               onSelected: (v) {
@@ -700,212 +711,6 @@ class _AnnouncementsTab extends StatelessWidget {
     );
   }
 
-  void _showStaffSearchSheet(BuildContext context) {
-    final state = context.read<AppState>();
-    const roles = ['Həkim', 'Tibb bacısı', 'Porter', 'Sanitar', 'Fərdi qeyd'];
-    var selectedRole = roles.first;
-    final customRoleCtrl = TextEditingController();
-    var shiftKind = room.shiftKind;
-    var neededGenerally = false;
-    final daysCount = AzDates.daysInMonth(year, month);
-    final selectedDays = <int>{};
-    final noteCtrl = TextEditingController();
-
-    showModalBottomSheet(
-      context: context,
-      isScrollControlled: true,
-      builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setSheet) => SafeArea(
-          child: Padding(
-            padding: EdgeInsets.fromLTRB(
-              18,
-              18,
-              18,
-              MediaQuery.of(ctx).viewInsets.bottom + 20,
-            ),
-            child: SingleChildScrollView(
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  const Text(
-                    'Yeni Elan — İşçi axtarışı',
-                    style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800),
-                  ),
-                  const SizedBox(height: 12),
-                  const Text(
-                    '1. Vəzifə seçimi:',
-                    style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700),
-                  ),
-                  const SizedBox(height: 6),
-                  Wrap(
-                    spacing: 8,
-                    runSpacing: 6,
-                    children: roles.map((r) {
-                      final active = r == selectedRole;
-                      return ChoiceChip(
-                        label: Text(r),
-                        selected: active,
-                        selectedColor: AppColors.amberSoft,
-                        onSelected: (_) => setSheet(() => selectedRole = r),
-                      );
-                    }).toList(),
-                  ),
-                  if (selectedRole == 'Fərdi qeyd') ...[
-                    const SizedBox(height: 8),
-                    TextField(
-                      controller: customRoleCtrl,
-                      decoration: const InputDecoration(
-                        hintText: 'Vəzifəni daxil edin...',
-                      ),
-                    ),
-                  ],
-                  const SizedBox(height: 12),
-                  const Text(
-                    '2. Növbə rejimi:',
-                    style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700),
-                  ),
-                  const SizedBox(height: 6),
-                  Row(
-                    children: ShiftKind.values.map((k) {
-                      final active = k == shiftKind;
-                      return Expanded(
-                        child: Padding(
-                          padding: EdgeInsets.only(
-                            right: k == ShiftKind.day ? 6 : 0,
-                            left: k == ShiftKind.night ? 6 : 0,
-                          ),
-                          child: ChoiceChip(
-                            label: Center(child: Text(k.label)),
-                            selected: active,
-                            selectedColor: k == ShiftKind.night
-                                ? AppColors.purpleSoft
-                                : const Color(0xFFDCEAFE),
-                            onSelected: (_) => setSheet(() => shiftKind = k),
-                          ),
-                        ),
-                      );
-                    }).toList(),
-                  ),
-                  const SizedBox(height: 12),
-                  const Text(
-                    '3. Müddət / Qrafik:',
-                    style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700),
-                  ),
-                  CheckboxListTile(
-                    contentPadding: EdgeInsets.zero,
-                    dense: true,
-                    value: neededGenerally,
-                    onChanged: (v) =>
-                        setSheet(() => neededGenerally = v ?? false),
-                    title: const Text(
-                      'Ümumiyyətlə növbətçi lazımdır',
-                      style:
-                          TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
-                    ),
-                  ),
-                  if (!neededGenerally) ...[
-                    Text(
-                      '${AzDates.monthYear(year, month)} üzrə günləri seçin:',
-                      style: TextStyle(fontSize: 12, color: context.mutedText),
-                    ),
-                    const SizedBox(height: 6),
-                    Wrap(
-                      spacing: 6,
-                      runSpacing: 6,
-                      children: List.generate(daysCount, (idx) {
-                        final d = idx + 1;
-                        final active = selectedDays.contains(d);
-                        return InkWell(
-                          borderRadius: BorderRadius.circular(8),
-                          onTap: () => setSheet(() {
-                            active
-                                ? selectedDays.remove(d)
-                                : selectedDays.add(d);
-                          }),
-                          child: Container(
-                            width: 38,
-                            height: 34,
-                            alignment: Alignment.center,
-                            decoration: BoxDecoration(
-                              color: active
-                                  ? AppColors.amberCard
-                                  : context.cardBg,
-                              borderRadius: BorderRadius.circular(8),
-                              border: Border.all(
-                                color: active
-                                    ? AppColors.amberCard
-                                    : context.softBorder,
-                              ),
-                            ),
-                            child: Text(
-                              '$d',
-                              style: TextStyle(
-                                fontSize: 12.5,
-                                fontWeight: FontWeight.w700,
-                                color:
-                                    active ? Colors.white : context.primaryText,
-                              ),
-                            ),
-                          ),
-                        );
-                      }),
-                    ),
-                  ],
-                  const SizedBox(height: 12),
-                  TextField(
-                    controller: noteCtrl,
-                    maxLines: 2,
-                    decoration: const InputDecoration(
-                      labelText: '4. Qeyd hissəsi',
-                      hintText: 'Əlavə şərtlər və ya əlaqə qeydi...',
-                    ),
-                  ),
-                  const SizedBox(height: 16),
-                  ElevatedButton(
-                    onPressed: () {
-                      final roleText = selectedRole == 'Fərdi qeyd'
-                          ? (customRoleCtrl.text.trim().isEmpty
-                              ? 'Növbətçi'
-                              : customRoleCtrl.text.trim())
-                          : selectedRole;
-                      if (!neededGenerally && selectedDays.isEmpty) {
-                        onToast(
-                            'Tarix seçin və ya "Ümumiyyətlə növbətçi lazımdır" işarələyin.');
-                        return;
-                      }
-                      state.createStaffSearchAnnouncement(
-                        roomId: room.id,
-                        role: roleText,
-                        shiftKind: shiftKind,
-                        neededGenerally: neededGenerally,
-                        selectedDays: selectedDays.toList(),
-                        targetYear: year,
-                        targetMonth: month,
-                        note: noteCtrl.text,
-                      );
-                      Navigator.pop(ctx);
-                      onToast('İşçi axtarışı elanı paylaşıldı!');
-                    },
-                    style: ElevatedButton.styleFrom(
-                      backgroundColor: AppColors.amberCard,
-                      minimumSize: const Size(double.infinity, 48),
-                    ),
-                    child: const Text(
-                      'Elanı yerləşdir',
-                      style:
-                          TextStyle(fontSize: 15.5, fontWeight: FontWeight.w700),
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-
   @override
   Widget build(BuildContext context) {
     final state = context.watch<AppState>();
@@ -943,20 +748,6 @@ class _AnnouncementsTab extends StatelessWidget {
                 ),
               ),
             ],
-          ),
-          const SizedBox(height: 8),
-          SizedBox(
-            width: double.infinity,
-            child: ElevatedButton.icon(
-              onPressed: () => _showStaffSearchSheet(context),
-              icon: const Icon(Icons.person_search_rounded, size: 18),
-              label: const Text('İşçi axtarışı elanı',
-                  style: TextStyle(fontSize: 13)),
-              style: ElevatedButton.styleFrom(
-                backgroundColor: AppColors.amberCard,
-                minimumSize: const Size(0, 42),
-              ),
-            ),
           ),
           const SizedBox(height: 14),
         ],
@@ -2357,15 +2148,31 @@ class _ScheduleTab extends StatelessWidget {
                     ),
                   if (isMine && a.isPublished && !a.markedAbsent)
                     PopupMenuButton<String>(
-                      onSelected: (v) {
-                        if (v == 'absent') {
+                      onSelected: (v) async {
+                        if (v == 'replace') {
+                          final err =
+                              await state.requestShiftReplacement(a.id);
+                          onToast(err ??
+                              'Əvəzetmə sorğusu otaq sahibinə və bütün iştirakçılara göndərildi! İlk qəbul edən növbəni avtomatik alacaq.');
+                        } else if (v == 'absent') {
                           state.reportAbsence(a.id);
-                          onToast('Otaq sahibinə və digər üzvlərə bildiriş göndərildi.');
+                          onToast(
+                              'Otaq sahibinə və digər üzvlərə bildiriş göndərildi.');
                         } else if (v == 'swap') {
                           _swapRequestDialog(context, a);
                         }
                       },
                       itemBuilder: (_) => const [
+                        PopupMenuItem(
+                          value: 'replace',
+                          child: Text(
+                            'Əvəz edən axtarıram',
+                            style: TextStyle(
+                              color: AppColors.amberCard,
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                        ),
                         PopupMenuItem(
                             value: 'absent', child: Text('Gələ bilmirəm')),
                         PopupMenuItem(

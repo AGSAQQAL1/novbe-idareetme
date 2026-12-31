@@ -8,6 +8,7 @@ import '../../widgets/common_widgets.dart';
 import '../messages/messages_screen.dart';
 import '../rooms/room_detail_screen.dart';
 import '../settings/settings_screen.dart';
+import 'announcements_hub_screen.dart';
 
 class HomeScreen extends StatelessWidget {
   final ValueChanged<int> onNavigateTab;
@@ -265,12 +266,16 @@ class HomeScreen extends StatelessWidget {
                     ),
                     const SizedBox(height: 2),
                     Text(
-                      user.specialty,
+                      user.specialty.isEmpty
+                          ? 'İxtisas qeyd edilməyib'
+                          : user.specialty,
                       style: TextStyle(fontSize: 13.5, color: context.mutedText),
                     ),
                     const SizedBox(height: 2),
                     Text(
-                      user.facility.isEmpty ? 'Əsas bölmə' : user.facility,
+                      user.facility.isEmpty
+                          ? 'Müəssisə qeyd edilməyib'
+                          : user.facility,
                       style: TextStyle(fontSize: 13.5, color: context.mutedText),
                     ),
                   ],
@@ -351,32 +356,36 @@ class HomeScreen extends StatelessWidget {
                     ),
                     const SizedBox(width: 12),
                     Expanded(
-                      child: Container(
-                        padding: const EdgeInsets.all(14),
-                        decoration: BoxDecoration(
-                          color: context.cardBg,
-                          borderRadius: BorderRadius.circular(20),
-                          border: Border.all(color: context.softBorder),
+                      child: InkWell(
+                        borderRadius: BorderRadius.circular(20),
+                        onTap: () => Navigator.of(context).push(
+                          MaterialPageRoute(
+                            builder: (_) => const AnnouncementsHubScreen(),
+                          ),
                         ),
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Row(
-                              children: [
-                                Expanded(
-                                  child: Text(
-                                    state.tr('base_announcements'),
-                                    style: TextStyle(
-                                      fontSize: 14.5,
-                                      fontWeight: FontWeight.w700,
-                                      color: context.primaryText,
+                        child: Container(
+                          padding: const EdgeInsets.all(14),
+                          decoration: BoxDecoration(
+                            color: context.cardBg,
+                            borderRadius: BorderRadius.circular(20),
+                            border: Border.all(color: context.softBorder),
+                          ),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Row(
+                                children: [
+                                  Expanded(
+                                    child: Text(
+                                      state.tr('base_announcements'),
+                                      style: TextStyle(
+                                        fontSize: 14.5,
+                                        fontWeight: FontWeight.w700,
+                                        color: context.primaryText,
+                                      ),
                                     ),
                                   ),
-                                ),
-                                InkWell(
-                                  borderRadius: BorderRadius.circular(10),
-                                  onTap: () => onNavigateTab(1),
-                                  child: Container(
+                                  Container(
                                     padding: const EdgeInsets.all(4),
                                     decoration: BoxDecoration(
                                       color: context.isDark
@@ -385,75 +394,84 @@ class HomeScreen extends StatelessWidget {
                                       borderRadius: BorderRadius.circular(8),
                                     ),
                                     child: Icon(
-                                      Icons.sync_rounded,
+                                      Icons.arrow_forward_rounded,
                                       size: 16,
                                       color: context.primaryText,
                                     ),
                                   ),
-                                ),
-                              ],
-                            ),
-                            const SizedBox(height: 10),
-                            if (bazaFeed.isEmpty)
-                              Text(
-                                'Yeni aktiv elan yoxdur.',
-                                style: TextStyle(
-                                  fontSize: 12,
-                                  color: context.mutedText,
-                                ),
-                              )
-                            else
-                              ...bazaFeed.map((ann) {
-                                final isNew = DateTime.now()
-                                        .difference(ann.createdAt)
-                                        .inHours <
-                                    24;
-                                return Padding(
-                                  padding: const EdgeInsets.only(bottom: 8),
-                                  child: InkWell(
-                                    onTap: () {
-                                      final room = state.roomById(ann.roomId);
-                                      if (room != null) {
-                                        Navigator.of(context).push(
-                                          MaterialPageRoute(
-                                            builder: (_) =>
-                                                RoomDetailScreen(roomId: room.id),
-                                          ),
-                                        );
-                                      }
-                                    },
-                                    child: Row(
-                                      crossAxisAlignment:
-                                          CrossAxisAlignment.start,
-                                      children: [
-                                        Expanded(
-                                          child: Text(
-                                            ann.title,
-                                            maxLines: 2,
-                                            overflow: TextOverflow.ellipsis,
-                                            style: TextStyle(
-                                              fontSize: 12,
-                                              fontWeight: FontWeight.w600,
-                                              color: context.primaryText,
+                                ],
+                              ),
+                              const SizedBox(height: 10),
+                              if (bazaFeed.isEmpty)
+                                Text(
+                                  'Yeni aktiv elan yoxdur. Toxunub əlavə edin.',
+                                  style: TextStyle(
+                                    fontSize: 12,
+                                    color: context.mutedText,
+                                  ),
+                                )
+                              else
+                                ...bazaFeed.map((ann) {
+                                  final isNew = DateTime.now()
+                                          .difference(ann.createdAt)
+                                          .inHours <
+                                      24;
+                                  return Padding(
+                                    padding: const EdgeInsets.only(bottom: 8),
+                                    child: InkWell(
+                                      onTap: () {
+                                        final room = ann.roomId.isNotEmpty
+                                            ? state.roomById(ann.roomId)
+                                            : null;
+                                        if (room != null) {
+                                          Navigator.of(context).push(
+                                            MaterialPageRoute(
+                                              builder: (_) => RoomDetailScreen(
+                                                  roomId: room.id),
+                                            ),
+                                          );
+                                        } else {
+                                          Navigator.of(context).push(
+                                            MaterialPageRoute(
+                                              builder: (_) =>
+                                                  const AnnouncementsHubScreen(),
+                                            ),
+                                          );
+                                        }
+                                      },
+                                      child: Row(
+                                        crossAxisAlignment:
+                                            CrossAxisAlignment.start,
+                                        children: [
+                                          Expanded(
+                                            child: Text(
+                                              ann.title,
+                                              maxLines: 2,
+                                              overflow: TextOverflow.ellipsis,
+                                              style: TextStyle(
+                                                fontSize: 12,
+                                                fontWeight: FontWeight.w600,
+                                                color: context.primaryText,
+                                              ),
                                             ),
                                           ),
-                                        ),
-                                        const SizedBox(width: 4),
-                                        StatusPill(
-                                          text: isNew ? 'Yeni' : 'Aktiv',
-                                          bgColor: isNew
-                                              ? AppColors.greenSoft
-                                              : const Color(0xFFDCEAFE),
-                                          textColor: isNew
-                                              ? AppColors.green
-                                              : AppColors.primaryBlue,
-                                        ),
-                                      ],
+                                          const SizedBox(width: 4),
+                                          StatusPill(
+                                            text: isNew ? 'Yeni' : 'Aktiv',
+                                            bgColor: isNew
+                                                ? AppColors.greenSoft
+                                                : const Color(0xFFDCEAFE),
+                                            textColor: isNew
+                                                ? AppColors.green
+                                                : AppColors.primaryBlue,
+                                          ),
+                                        ],
+                                      ),
                                     ),
-                                  ),
-                                );
-                              }),
-                          ],
+                                  );
+                                }),
+                            ],
+                          ),
                         ),
                       ),
                     ),

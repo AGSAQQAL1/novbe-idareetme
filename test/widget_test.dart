@@ -242,4 +242,75 @@ void main() {
       expect(roomRt.roomImageBase64, 'cm9vbQ==');
     });
   });
+
+  group('v5 Models & Features', () {
+    test('DirectMessage deliveryStatus transitions sent -> delivered -> read', () {
+      final now = DateTime(2026, 12, 31, 20, 0);
+      final sent = DirectMessage(
+        id: 'm1',
+        fromUserId: 'u1',
+        toUserId: 'u2',
+        body: 'Salam',
+        createdAt: now,
+      );
+      expect(sent.deliveryStatus, 'sent');
+
+      final delivered = sent.copyWith(deliveredAt: now);
+      expect(delivered.deliveryStatus, 'delivered');
+      expect(DirectMessage.fromJson(delivered.toJson()).deliveryStatus, 'delivered');
+
+      final read = delivered.copyWith(isRead: true, readAt: now);
+      expect(read.deliveryStatus, 'read');
+      expect(DirectMessage.fromJson(read.toJson()).deliveryStatus, 'read');
+    });
+
+    test('Room persists reminder settings and ShiftReminderRecord round-trips', () {
+      final exact = DateTime(2027, 1, 5, 16, 0);
+      final room = Room(
+        id: 'r_rem',
+        name: 'Təcili Yardım',
+        shiftKind: ShiftKind.night,
+        cityDistrict: 'Bakı',
+        hospitalName: '',
+        category: 'Təcili Yardım',
+        rolePosition: '',
+        note: '',
+        roomType: RoomType.publicRoom,
+        ownerId: 'u1',
+        memberIds: ['u1', 'u2'],
+        reminderEnabled: true,
+        reminderHoursBefore: 6,
+        reminderExactAt: exact,
+        createdAt: DateTime(2026, 12, 31),
+      );
+      final roomRt = Room.fromJson(room.toJson());
+      expect(roomRt.reminderEnabled, isTrue);
+      expect(roomRt.reminderHoursBefore, 6);
+      expect(roomRt.reminderExactAt?.toIso8601String(), exact.toIso8601String());
+
+      final rec = ShiftReminderRecord(
+        id: 'sr_1',
+        roomId: 'r_rem',
+        assignmentId: 'a1',
+        year: 2027,
+        month: 1,
+        day: 5,
+        shiftLabel: 'Gecə (18:00 - 09:00)',
+        originalUserId: 'u1',
+        kind: 'replacement',
+        status: 'replaced',
+        sharedWithOthers: true,
+        acceptedByUserId: 'u2',
+        responses: const {'u1': 'cant_come', 'u2': 'coming'},
+        responseTimes: const {'u2': '2027-01-04T12:00:00.000Z'},
+        createdAt: DateTime(2027, 1, 4),
+      );
+      final recRt = ShiftReminderRecord.fromJson(rec.toJson());
+      expect(recRt.status, 'replaced');
+      expect(recRt.acceptedByUserId, 'u2');
+      expect(recRt.responses['u1'], 'cant_come');
+      expect(recRt.responses['u2'], 'coming');
+      expect(recRt.sharedWithOthers, isTrue);
+    });
+  });
 }
