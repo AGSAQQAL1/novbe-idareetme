@@ -66,7 +66,7 @@ class _CreateRoomScreenState extends State<CreateRoomScreen> {
     }
   }
 
-  void _submit() {
+  Future<void> _submit() async {
     FocusScope.of(context).unfocus();
     if (_nameCtrl.text.trim().isEmpty) {
       setState(() => _error = 'Otaq adını daxil edin.');
@@ -88,7 +88,7 @@ class _CreateRoomScreenState extends State<CreateRoomScreen> {
             : _customRoleCtrl.text.trim())
         : _selectedRole;
 
-    final room = context.read<AppState>().createRoom(
+    final room = await context.read<AppState>().createRoomAsync(
           name: _nameCtrl.text,
           shiftKind: _shiftKind,
           cityDistrict: _cityCtrl.text.trim().isEmpty

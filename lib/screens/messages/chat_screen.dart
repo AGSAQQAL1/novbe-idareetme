@@ -32,18 +32,19 @@ class _ChatScreenState extends State<ChatScreen> {
     super.dispose();
   }
 
-  void _send() {
+  Future<void> _send() async {
     final text = _msgCtrl.text.trim();
     if (text.isEmpty) return;
-    final err = context.read<AppState>().sendDirectMessage(
+    _msgCtrl.clear();
+    final err = await context.read<AppState>().sendDirectMessageAsync(
           widget.otherUserId,
           text,
         );
+    if (!mounted) return;
     if (err != null) {
       ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(err)));
       return;
     }
-    _msgCtrl.clear();
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (_scrollCtrl.hasClients) {
         _scrollCtrl.animateTo(
@@ -80,6 +81,7 @@ class _ChatScreenState extends State<ChatScreen> {
               initials: other.initials,
               size: 36,
               avatar: state.avatarById(other.avatarId),
+              isOnline: other.isOnline,
             ),
             const SizedBox(width: 10),
             Expanded(
@@ -91,11 +93,16 @@ class _ChatScreenState extends State<ChatScreen> {
                     style: const TextStyle(fontSize: 16),
                   ),
                   Text(
-                    other.specialty,
+                    other.isOnline
+                        ? 'Onlayn'
+                        : (other.lastSeen != null
+                            ? 'Son görülmə: ${AzDates.relativeTime(other.lastSeen!)}'
+                            : other.specialty),
                     style: TextStyle(
                       fontSize: 11.5,
-                      color: context.mutedText,
-                      fontWeight: FontWeight.w500,
+                      color:
+                          other.isOnline ? AppColors.green : context.mutedText,
+                      fontWeight: FontWeight.w600,
                     ),
                   ),
                 ],

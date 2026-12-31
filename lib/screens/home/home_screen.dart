@@ -33,9 +33,7 @@ class HomeScreen extends StatelessWidget {
       backgroundColor: context.pageBg,
       body: SafeArea(
         child: RefreshIndicator(
-          onRefresh: () async {
-            await Future<void>.delayed(const Duration(milliseconds: 220));
-          },
+          onRefresh: () => state.refreshFromServer(),
           child: ListView(
             padding: const EdgeInsets.fromLTRB(18, 16, 18, 24),
             children: [
@@ -56,13 +54,41 @@ class HomeScreen extends StatelessWidget {
                           ),
                         ),
                         const SizedBox(height: 2),
-                        Text(
-                          state.tr('dashboard'),
-                          style: TextStyle(
-                            fontSize: 15,
-                            color: context.mutedText,
-                            fontWeight: FontWeight.w500,
-                          ),
+                        Row(
+                          children: [
+                            Text(
+                              state.tr('dashboard'),
+                              style: TextStyle(
+                                fontSize: 14,
+                                color: context.mutedText,
+                                fontWeight: FontWeight.w500,
+                              ),
+                            ),
+                            const SizedBox(width: 8),
+                            Container(
+                              width: 7,
+                              height: 7,
+                              decoration: BoxDecoration(
+                                color: state.isServerConnected
+                                    ? AppColors.green
+                                    : AppColors.amber,
+                                shape: BoxShape.circle,
+                              ),
+                            ),
+                            const SizedBox(width: 4),
+                            Text(
+                              state.isServerConnected
+                                  ? 'Canlı (${state.onlineUsersCount} onlayn)'
+                                  : 'Qoşulur...',
+                              style: TextStyle(
+                                fontSize: 11.5,
+                                fontWeight: FontWeight.w600,
+                                color: state.isServerConnected
+                                    ? AppColors.green
+                                    : AppColors.amberCard,
+                              ),
+                            ),
+                          ],
                         ),
                       ],
                     ),

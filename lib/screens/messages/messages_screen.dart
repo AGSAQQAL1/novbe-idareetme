@@ -52,6 +52,7 @@ class _MessagesScreenState extends State<MessagesScreen> {
                         initials: u.initials,
                         size: 42,
                         avatar: state.avatarById(u.avatarId),
+                        isOnline: u.isOnline,
                       ),
                       title: Text(u.fullName,
                           style: const TextStyle(fontWeight: FontWeight.w700)),
@@ -177,6 +178,7 @@ class _MessagesScreenState extends State<MessagesScreen> {
                             initials: u.initials,
                             size: 46,
                             avatar: state.avatarById(u.avatarId),
+                            isOnline: u.isOnline,
                           ),
                           title: Row(
                             children: [

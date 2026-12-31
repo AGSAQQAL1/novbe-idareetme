@@ -199,6 +199,8 @@ class AppUser {
   final SubAdminPermissions subAdminPermissions;
   final MessagePrivacy messagePrivacy;
   final List<String> blockedUserIds; // Personal block list for DMs & interactions
+  final bool isOnline;
+  final DateTime? lastSeen;
   final DateTime createdAt;
 
   const AppUser({
@@ -220,6 +222,8 @@ class AppUser {
     this.subAdminPermissions = const SubAdminPermissions(),
     this.messagePrivacy = MessagePrivacy.everyone,
     this.blockedUserIds = const [],
+    this.isOnline = false,
+    this.lastSeen,
     required this.createdAt,
   });
 
@@ -253,6 +257,8 @@ class AppUser {
     SubAdminPermissions? subAdminPermissions,
     MessagePrivacy? messagePrivacy,
     List<String>? blockedUserIds,
+    bool? isOnline,
+    DateTime? lastSeen,
   }) {
     return AppUser(
       id: id,
@@ -273,6 +279,8 @@ class AppUser {
       subAdminPermissions: subAdminPermissions ?? this.subAdminPermissions,
       messagePrivacy: messagePrivacy ?? this.messagePrivacy,
       blockedUserIds: blockedUserIds ?? this.blockedUserIds,
+      isOnline: isOnline ?? this.isOnline,
+      lastSeen: lastSeen ?? this.lastSeen,
       createdAt: createdAt,
     );
   }
@@ -296,6 +304,8 @@ class AppUser {
         'subAdminPermissions': subAdminPermissions.toJson(),
         'messagePrivacy': messagePrivacy.name,
         'blockedUserIds': blockedUserIds,
+        'isOnline': isOnline,
+        'lastSeen': lastSeen?.toIso8601String(),
         'createdAt': createdAt.toIso8601String(),
       };
 
@@ -321,6 +331,10 @@ class AppUser {
         messagePrivacy:
             MessagePrivacyX.fromString(j['messagePrivacy'] as String?),
         blockedUserIds: List<String>.from(j['blockedUserIds'] as List? ?? []),
+        isOnline: j['isOnline'] as bool? ?? false,
+        lastSeen: j['lastSeen'] != null
+            ? DateTime.tryParse(j['lastSeen'] as String)
+            : null,
         createdAt:
             DateTime.tryParse(j['createdAt'] as String? ?? '') ?? DateTime.now(),
       );

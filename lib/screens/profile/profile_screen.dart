@@ -266,11 +266,12 @@ class _ProfileScreenState extends State<ProfileScreen> {
               child: const Text('Ləğv et'),
             ),
             ElevatedButton(
-              onPressed: () {
-                final res = context.read<AppState>().changePassword(
+              onPressed: () async {
+                final res = await context.read<AppState>().changePasswordAsync(
                       oldPassword: oldCtrl.text,
                       newPassword: newCtrl.text,
                     );
+                if (!ctx.mounted) return;
                 if (res != null) {
                   setDlg(() => err = res);
                 } else {
@@ -495,10 +496,13 @@ class _ProfileScreenState extends State<ProfileScreen> {
                       initials: fu.initials,
                       size: 36,
                       avatar: state.avatarById(fu.avatarId),
+                      isOnline: fu.isOnline,
                     ),
                     title: Text(fu.fullName,
                         style: const TextStyle(fontWeight: FontWeight.w700)),
-                    subtitle: Text('${fu.specialty} • ${fu.facility}'),
+                    subtitle: Text(
+                      '${fu.isOnline ? 'Onlayn • ' : ''}${fu.specialty} • ${fu.facility}',
+                    ),
                     trailing: const Icon(Icons.chevron_right_rounded),
                     onTap: () => Navigator.of(context).push(
                       MaterialPageRoute(

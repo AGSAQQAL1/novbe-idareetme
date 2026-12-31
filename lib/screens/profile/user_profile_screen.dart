@@ -116,7 +116,7 @@ class UserProfileScreen extends StatelessWidget {
                       subtitle: Text(
                           '${r.roomType.label} • ${r.memberIds.length} iştirakçı'),
                       trailing: PrivacyLockIcon(roomType: r.roomType),
-                      onTap: () {
+                      onTap: () async {
                         Navigator.pop(ctx);
                         if (r.memberIds.contains(state.currentUserId)) {
                           Navigator.of(context).push(
@@ -127,7 +127,8 @@ class UserProfileScreen extends StatelessWidget {
                           return;
                         }
                         if (r.roomType == RoomType.publicRoom) {
-                          final err = state.joinRoom(r.id);
+                          final err = await state.joinRoomAsync(r.id);
+                          if (!context.mounted) return;
                           ScaffoldMessenger.of(context).showSnackBar(
                             SnackBar(
                               content: Text(
@@ -175,8 +176,12 @@ class UserProfileScreen extends StatelessWidget {
             child: const Text('Sorğu göndər'),
           ),
           ElevatedButton(
-            onPressed: () {
-              final err = state.joinRoom(r.id, password: passCtrl.text);
+            onPressed: () async {
+              final err = await state.joinRoomAsync(
+                r.id,
+                password: passCtrl.text,
+              );
+              if (!ctx.mounted) return;
               Navigator.pop(ctx);
               ScaffoldMessenger.of(context).showSnackBar(
                 SnackBar(
@@ -251,6 +256,7 @@ class UserProfileScreen extends StatelessWidget {
               initials: user.initials,
               size: 86,
               avatar: state.avatarById(user.avatarId),
+              isOnline: user.isOnline,
             ),
           ),
           const SizedBox(height: 12),
@@ -262,6 +268,16 @@ class UserProfileScreen extends StatelessWidget {
                 fontWeight: FontWeight.w800,
                 color: context.primaryText,
               ),
+            ),
+          ),
+          const SizedBox(height: 6),
+          Center(
+            child: StatusPill(
+              text: user.isOnline ? '● Onlayn' : '● Oflayn',
+              bgColor: user.isOnline
+                  ? AppColors.greenSoft
+                  : const Color(0xFFE9EEF5),
+              textColor: user.isOnline ? AppColors.green : Colors.grey.shade600,
             ),
           ),
           const SizedBox(height: 8),

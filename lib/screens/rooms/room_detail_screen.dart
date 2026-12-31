@@ -2203,6 +2203,7 @@ class _MembersTab extends StatelessWidget {
                 initials: u?.initials ?? 'İ',
                 size: 40,
                 avatar: state.avatarById(u?.avatarId),
+                isOnline: u?.isOnline ?? false,
                 bgColor:
                     memberIsOwner ? AppColors.navy : const Color(0xFF475569),
               ),

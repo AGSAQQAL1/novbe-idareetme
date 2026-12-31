@@ -31,6 +31,7 @@ class _RegisterScreenState extends State<RegisterScreen> {
   bool _obscurePass = true;
   bool _obscureConfirm = false;
   bool _agreeRules = true;
+  bool _loading = false;
   String? _error;
 
   @override
@@ -44,7 +45,8 @@ class _RegisterScreenState extends State<RegisterScreen> {
     super.dispose();
   }
 
-  void _submit() {
+  Future<void> _submit() async {
+    if (_loading) return;
     FocusScope.of(context).unfocus();
     if (!_agreeRules) {
       setState(() => _error = 'Davam etmək üçün Qaydalarla razılaşmalısınız.');
@@ -56,7 +58,11 @@ class _RegisterScreenState extends State<RegisterScreen> {
             : _customSpecCtrl.text.trim())
         : (_selectedSpecialty ?? 'Həkim');
 
-    final err = context.read<AppState>().register(
+    setState(() {
+      _loading = true;
+      _error = null;
+    });
+    final err = await context.read<AppState>().registerAsync(
           firstName: _firstCtrl.text,
           lastName: _lastCtrl.text,
           email: _emailCtrl.text,
@@ -64,13 +70,15 @@ class _RegisterScreenState extends State<RegisterScreen> {
           confirmPassword: _confirmCtrl.text,
           specialty: spec,
         );
+    if (!mounted) return;
     if (err != null) {
-      setState(() => _error = err);
+      setState(() {
+        _loading = false;
+        _error = err;
+      });
       return;
     }
-    if (mounted) {
-      Navigator.of(context).popUntil((r) => r.isFirst);
-    }
+    Navigator.of(context).popUntil((r) => r.isFirst);
   }
 
   @override
@@ -249,7 +257,7 @@ class _RegisterScreenState extends State<RegisterScreen> {
               ],
               const SizedBox(height: 22),
               ElevatedButton(
-                onPressed: _submit,
+                onPressed: _loading ? null : _submit,
                 style: ElevatedButton.styleFrom(
                   backgroundColor: AppColors.tealBright,
                   minimumSize: const Size(double.infinity, 52),
@@ -257,10 +265,20 @@ class _RegisterScreenState extends State<RegisterScreen> {
                     borderRadius: BorderRadius.circular(26),
                   ),
                 ),
-                child: const Text(
-                  'Qeydiyyatdan Keç',
-                  style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
-                ),
+                child: _loading
+                    ? const SizedBox(
+                        width: 22,
+                        height: 22,
+                        child: CircularProgressIndicator(
+                          strokeWidth: 2.5,
+                          color: Colors.white,
+                        ),
+                      )
+                    : const Text(
+                        'Qeydiyyatdan Keç',
+                        style: TextStyle(
+                            fontSize: 16, fontWeight: FontWeight.w700),
+                      ),
               ),
               const SizedBox(height: 16),
               Row(

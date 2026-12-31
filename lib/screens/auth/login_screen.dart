@@ -16,6 +16,7 @@ class _LoginScreenState extends State<LoginScreen> {
   final _passCtrl = TextEditingController();
   bool _obscure = true;
   bool _remember = true;
+  bool _loading = false;
   String? _error;
 
   @override
@@ -25,14 +26,23 @@ class _LoginScreenState extends State<LoginScreen> {
     super.dispose();
   }
 
-  void _submit() {
+  Future<void> _submit() async {
+    if (_loading) return;
     FocusScope.of(context).unfocus();
-    final err = context.read<AppState>().login(
+    setState(() {
+      _loading = true;
+      _error = null;
+    });
+    final err = await context.read<AppState>().loginAsync(
           identifier: _userCtrl.text,
           password: _passCtrl.text,
           rememberMe: _remember,
         );
-    setState(() => _error = err);
+    if (!mounted) return;
+    setState(() {
+      _loading = false;
+      _error = err;
+    });
   }
 
   void _fillDemo() {
@@ -187,7 +197,7 @@ class _LoginScreenState extends State<LoginScreen> {
                       ],
                       const SizedBox(height: 18),
                       ElevatedButton(
-                        onPressed: _submit,
+                        onPressed: _loading ? null : _submit,
                         style: ElevatedButton.styleFrom(
                           backgroundColor: AppColors.primaryBlue,
                           minimumSize: const Size(double.infinity, 50),
@@ -195,10 +205,20 @@ class _LoginScreenState extends State<LoginScreen> {
                             borderRadius: BorderRadius.circular(25),
                           ),
                         ),
-                        child: const Text(
-                          'Daxil ol',
-                          style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600),
-                        ),
+                        child: _loading
+                            ? const SizedBox(
+                                width: 22,
+                                height: 22,
+                                child: CircularProgressIndicator(
+                                  strokeWidth: 2.5,
+                                  color: Colors.white,
+                                ),
+                              )
+                            : const Text(
+                                'Daxil ol',
+                                style: TextStyle(
+                                    fontSize: 16, fontWeight: FontWeight.w600),
+                              ),
                       ),
                       const SizedBox(height: 18),
                       Row(

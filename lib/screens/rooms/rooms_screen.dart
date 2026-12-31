@@ -65,7 +65,8 @@ class _RoomsScreenState extends State<RoomsScreen> {
         ),
       );
       if (confirm == true && mounted) {
-        final err = state.joinRoom(room.id);
+        final err = await state.joinRoomAsync(room.id);
+        if (!mounted) return;
         if (err != null) {
           _toast(err);
         } else {
@@ -112,8 +113,12 @@ class _RoomsScreenState extends State<RoomsScreen> {
                 child: const Text('Sorğu göndər'),
               ),
               ElevatedButton(
-                onPressed: () {
-                  final err = state.joinRoom(room.id, password: passCtrl.text);
+                onPressed: () async {
+                  final err = await state.joinRoomAsync(
+                    room.id,
+                    password: passCtrl.text,
+                  );
+                  if (!ctx.mounted) return;
                   if (err != null) {
                     setDlg(() => errorText = err);
                   } else {
@@ -391,16 +396,33 @@ class _RoomsScreenState extends State<RoomsScreen> {
               initials: u.initials,
               size: 46,
               avatar: state.avatarById(u.avatarId),
+              isOnline: u.isOnline,
             ),
-            title: Text(
-              u.fullName,
-              style: const TextStyle(fontWeight: FontWeight.w700),
+            title: Row(
+              children: [
+                Flexible(
+                  child: Text(
+                    u.fullName,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(fontWeight: FontWeight.w700),
+                  ),
+                ),
+                const SizedBox(width: 6),
+                StatusPill(
+                  text: u.isOnline ? 'Onlayn' : 'Oflayn',
+                  bgColor: u.isOnline
+                      ? AppColors.greenSoft
+                      : const Color(0xFFE9EEF5),
+                  textColor: u.isOnline ? AppColors.green : Colors.grey.shade600,
+                ),
+              ],
             ),
             subtitle: Text(
-              '${u.specialty}${u.department.isNotEmpty ? ' • ${u.department}' : ''}\n${u.facility}',
+              '${u.specialty}${u.department.isNotEmpty ? ' • ${u.department}' : ''}\n${u.isOnline ? 'Hazırda aktivdir' : (u.lastSeen != null ? 'Son görülmə: ${u.lastSeen!.day}.${u.lastSeen!.month}.${u.lastSeen!.year}' : u.facility)}',
               style: TextStyle(fontSize: 12, color: context.mutedText),
             ),
-            isThreeLine: u.facility.isNotEmpty,
+            isThreeLine: true,
             trailing: const Icon(Icons.chevron_right_rounded),
             onTap: () => Navigator.of(context).push(
               MaterialPageRoute(

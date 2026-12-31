@@ -1,21 +1,33 @@
+import 'dart:async';
 import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:uuid/uuid.dart';
 import '../core/az_dates.dart';
 import '../core/i18n.dart';
-import '../core/security.dart';
 import '../models/models.dart';
+import '../services/remote_api.dart';
 import '../services/scheduler.dart';
 import 'seed_data.dart';
 
-class AppState extends ChangeNotifier {
-  static const String _storageKey = 'novbe_app_state_v2';
-  static const String _legacyStorageKey = 'novbe_app_state_v1';
+class AppState extends ChangeNotifier with WidgetsBindingObserver {
+  static const String _storageKey = 'novbe_app_state_v3';
   static const _uuid = Uuid();
+
+  final RemoteApi _api = RemoteApi();
+  Timer? _syncDebounce;
 
   bool _initialized = false;
   bool get initialized => _initialized;
+
+  bool _isServerConnected = false;
+  bool get isServerConnected => _isServerConnected;
+
+  bool _isSyncing = false;
+  bool get isSyncing => _isSyncing;
+
+  String? _sessionToken;
+  String? get sessionToken => _sessionToken;
 
   ThemeMode _themeMode = ThemeMode.light;
   ThemeMode get themeMode => _themeMode;
@@ -93,6 +105,8 @@ class AppState extends ChangeNotifier {
       ((currentUser?.isSubAdmin ?? false) &&
           (currentUser?.subAdminPermissions.blockUsers ?? false));
 
+  int get onlineUsersCount => _users.where((u) => u.isOnline).length;
+
   List<AppUser> get allUsers => List.unmodifiable(_users);
   List<Room> get allRooms => List.unmodifiable(_rooms);
   List<AbsenceAlert> get allAbsenceAlerts => List.unmodifiable(_absenceAlerts);
@@ -102,60 +116,120 @@ class AppState extends ChangeNotifier {
   List<String> get departments => List.unmodifiable(_departments);
   List<MedicalAvatar> get avatarLibrary => List.unmodifiable(_avatarLibrary);
 
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    _syncDebounce?.cancel();
+    _api.disconnectSocket();
+    super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (_sessionToken == null) return;
+    if (state == AppLifecycleState.resumed) {
+      _api.connectSocket();
+      _api.sendPresence(true);
+      refreshFromServer();
+    } else if (state == AppLifecycleState.paused ||
+        state == AppLifecycleState.detached) {
+      _api.sendPresence(false);
+    }
+  }
+
   Future<void> init() async {
+    WidgetsBinding.instance.addObserver(this);
+    _api.onConnectionChanged = (connected) {
+      if (_isServerConnected != connected) {
+        _isServerConnected = connected;
+        notifyListeners();
+      }
+    };
+    _api.onEvent = _handleRealtimeEvent;
+
     final prefs = await SharedPreferences.getInstance();
-    final raw =
-        prefs.getString(_storageKey) ?? prefs.getString(_legacyStorageKey);
+    final raw = prefs.getString(_storageKey);
     if (raw != null && raw.isNotEmpty) {
       try {
-        final data = jsonDecode(raw) as Map<String, dynamic>;
-        _loadFromJson(data);
-      } catch (_) {
-        _applySeed();
-      }
-    } else {
-      _applySeed();
+        _loadFromJson(jsonDecode(raw) as Map<String, dynamic>);
+      } catch (_) {}
     }
+
     if (_departments.isEmpty) _departments = List.from(defaultDepartments());
     if (_avatarLibrary.isEmpty) {
       _avatarLibrary = List.from(defaultMedicalAvatars());
     }
+
     _initialized = true;
     notifyListeners();
-    await _persist();
+
+    if (_sessionToken != null && _sessionToken!.isNotEmpty) {
+      _api.setToken(_sessionToken);
+      await refreshFromServer();
+      _api.connectSocket();
+    }
   }
 
-  void _applySeed() {
-    final seed = buildInitialSeed();
-    _users = seed.users;
-    _rooms = seed.rooms;
-    _announcements = seed.announcements;
-    _availabilities = seed.availabilities;
-    _configs = seed.configs;
-    _assignments = seed.assignments;
-    _absenceAlerts = seed.absenceAlerts;
-    _invites = seed.invites;
-    _joinRequests = seed.joinRequests;
-    _swaps = seed.swaps;
-    _directMessages = seed.directMessages;
-    _notifications = seed.notifications;
-    _departments = List.from(seed.departments);
-    _avatarLibrary = List.from(seed.avatarLibrary);
-    _platformRules = seed.platformRules;
-    _currentUserId = null;
-    _themeMode = ThemeMode.light;
-    _languageCode = 'az';
+  void _handleRealtimeEvent(Map<String, dynamic> event) {
+    final type = event['type'] as String?;
+    if (type == 'presence') {
+      final uid = event['userId'] as String?;
+      final online = event['isOnline'] as bool? ?? false;
+      final lastSeen = event['lastSeen'] != null
+          ? DateTime.tryParse(event['lastSeen'] as String)
+          : DateTime.now();
+      if (uid != null) {
+        final idx = _users.indexWhere((u) => u.id == uid);
+        if (idx >= 0) {
+          _users[idx] = _users[idx].copyWith(
+            isOnline: online,
+            lastSeen: lastSeen,
+          );
+          notifyListeners();
+        }
+      }
+    } else if (type == 'sync') {
+      _scheduleRefresh();
+    }
   }
 
-  void _loadFromJson(Map<String, dynamic> d) {
-    _themeMode = d['themeMode'] == 'dark' ? ThemeMode.dark : ThemeMode.light;
-    _languageCode = d['languageCode'] as String? ?? 'az';
-    _rememberMe = d['rememberMe'] as bool? ?? true;
-    _currentUserId = _rememberMe ? d['currentUserId'] as String? : null;
+  void _scheduleRefresh() {
+    _syncDebounce?.cancel();
+    _syncDebounce = Timer(const Duration(milliseconds: 220), () {
+      refreshFromServer();
+    });
+  }
+
+  Future<void> refreshFromServer() async {
+    if (_sessionToken == null || _sessionToken!.isEmpty) return;
+    _isSyncing = true;
+    notifyListeners();
+
+    final res = await _api.get('/api/bootstrap');
+    _isSyncing = false;
+
+    if (res.statusCode == 401 || res.statusCode == 403) {
+      await logout();
+      return;
+    }
+
+    if (res.ok) {
+      _applyServerSnapshot(res.body);
+      await _persist();
+    }
+    notifyListeners();
+  }
+
+  void _applyServerSnapshot(Map<String, dynamic> d) {
     _platformRules = d['platformRules'] as String? ?? '';
-    _notifPrefs = NotificationPrefs.fromJson(
-      (d['notifPrefs'] as Map<String, dynamic>?) ?? {},
-    );
+    if (d['departments'] is List) {
+      _departments = List<String>.from(d['departments'] as List);
+    }
+    if (d['avatarLibrary'] is List) {
+      _avatarLibrary = (d['avatarLibrary'] as List)
+          .map((e) => MedicalAvatar.fromJson(e as Map<String, dynamic>))
+          .toList();
+    }
     _users = (d['users'] as List? ?? [])
         .map((e) => AppUser.fromJson(e as Map<String, dynamic>))
         .toList();
@@ -192,17 +266,18 @@ class AppState extends ChangeNotifier {
     _notifications = (d['notifications'] as List? ?? [])
         .map((e) => AppNotification.fromJson(e as Map<String, dynamic>))
         .toList();
-    _departments = List<String>.from(d['departments'] as List? ?? []);
-    _avatarLibrary = (d['avatarLibrary'] as List? ?? [])
-        .map((e) => MedicalAvatar.fromJson(e as Map<String, dynamic>))
-        .toList();
+  }
 
-    if (_currentUserId != null) {
-      final u = userById(_currentUserId!);
-      if (u == null || u.isBlocked) {
-        _currentUserId = null;
-      }
-    }
+  void _loadFromJson(Map<String, dynamic> d) {
+    _themeMode = d['themeMode'] == 'dark' ? ThemeMode.dark : ThemeMode.light;
+    _languageCode = d['languageCode'] as String? ?? 'az';
+    _rememberMe = d['rememberMe'] as bool? ?? true;
+    _sessionToken = _rememberMe ? d['sessionToken'] as String? : null;
+    _currentUserId = _rememberMe ? d['currentUserId'] as String? : null;
+    _notifPrefs = NotificationPrefs.fromJson(
+      (d['notifPrefs'] as Map<String, dynamic>?) ?? {},
+    );
+    _applyServerSnapshot(d);
   }
 
   Future<void> _persist() async {
@@ -212,6 +287,7 @@ class AppState extends ChangeNotifier {
         'themeMode': _themeMode == ThemeMode.dark ? 'dark' : 'light',
         'languageCode': _languageCode,
         'rememberMe': _rememberMe,
+        'sessionToken': _rememberMe ? _sessionToken : null,
         'currentUserId': _rememberMe ? _currentUserId : null,
         'platformRules': _platformRules,
         'notifPrefs': _notifPrefs.toJson(),
@@ -231,14 +307,17 @@ class AppState extends ChangeNotifier {
         'avatarLibrary': _avatarLibrary.map((e) => e.toJson()).toList(),
       };
       await prefs.setString(_storageKey, jsonEncode(data));
-    } catch (_) {
-      // Fail gracefully in memory if storage quota exceeded
-    }
+    } catch (_) {}
   }
 
   void _commit() {
     notifyListeners();
     _persist();
+  }
+
+  void _syncRemote(String action, Map<String, dynamic> payload) {
+    if (_sessionToken == null || _sessionToken!.isEmpty) return;
+    _api.syncAction(action, payload);
   }
 
   // ---------------- HELPERS ----------------
@@ -304,38 +383,35 @@ class AppState extends ChangeNotifier {
     _commit();
   }
 
-  // ---------------- AUTH ----------------
+  // ---------------- CENTRAL SERVER AUTH ----------------
 
-  String? login({
+  Future<String?> loginAsync({
     required String identifier,
     required String password,
     required bool rememberMe,
-  }) {
-    final key = identifier.trim().toLowerCase();
-    if (key.isEmpty || password.isEmpty) {
-      return 'Zəhmət olmasa ad/e-poçt və parolu daxil edin.';
-    }
-    AppUser? matched;
-    for (final u in _users) {
-      if (u.username.toLowerCase() == key ||
-          u.email.toLowerCase() == key ||
-          u.fullName.toLowerCase() == key) {
-        matched = u;
-        break;
-      }
-    }
-    if (matched == null) return 'İstifadəçi tapılmadı.';
-    if (matched.isBlocked) return 'Bu hesab Admin tərəfindən bloklanıb.';
-    if (!SecurityHelper.verifyPassword(password, matched.passwordHash)) {
-      return 'Parol yanlışdır.';
-    }
+  }) async {
+    final res = await _api.post('/api/auth/login', {
+      'identifier': identifier.trim(),
+      'password': password,
+    });
+    if (!res.ok) return res.error ?? 'Giriş alınmadı.';
+
     _rememberMe = rememberMe;
-    _currentUserId = matched.id;
-    _commit();
+    _sessionToken = res.body['token'] as String?;
+    final userJson = res.body['user'] as Map<String, dynamic>?;
+    if (_sessionToken == null || userJson == null) {
+      return 'Server cavabı natamamdır.';
+    }
+    final user = AppUser.fromJson(userJson);
+    _currentUserId = user.id;
+    _api.setToken(_sessionToken);
+
+    await refreshFromServer();
+    _api.connectSocket();
     return null;
   }
 
-  String? register({
+  Future<String?> registerAsync({
     required String firstName,
     required String lastName,
     required String email,
@@ -346,68 +422,43 @@ class AppState extends ChangeNotifier {
     String department = '',
     String phone = '',
     String? avatarId,
-  }) {
-    final fn = firstName.trim();
-    final ln = lastName.trim();
-    final em = email.trim().toLowerCase();
-    if (fn.isEmpty || ln.isEmpty) return 'Ad və soyad daxil edin.';
-    if (password.length < 4) return 'Parol ən azı 4 simvol olmalıdır.';
+  }) async {
     if (password != confirmPassword) return 'Parollar uyğun gəlmir.';
-    if (em.isNotEmpty) {
-      if (!em.contains('@') || !em.contains('.')) {
-        return 'Düzgün e-poçt ünvanı daxil edin.';
-      }
-      final dupEmail = _users.any((u) => u.email.toLowerCase() == em);
-      if (dupEmail) return 'Bu e-poçt ünvanı artıq qeydiyyatdan keçib.';
-    }
+    final res = await _api.post('/api/auth/register', {
+      'firstName': firstName.trim(),
+      'lastName': lastName.trim(),
+      'email': email.trim().toLowerCase(),
+      'password': password,
+      'specialty': specialty.trim(),
+      'facility': facility.trim(),
+      'department': department.trim(),
+      'phone': phone.trim(),
+      'avatarId': avatarId ?? 'av_doctor',
+    });
+    if (!res.ok) return res.error ?? 'Qeydiyyat alınmadı.';
 
-    var baseUser = fn
-        .toLowerCase()
-        .replaceAll('ə', 'e')
-        .replaceAll('ğ', 'g')
-        .replaceAll('ı', 'i')
-        .replaceAll('ş', 's')
-        .replaceAll('ç', 'c')
-        .replaceAll('ö', 'o')
-        .replaceAll('ü', 'u')
-        .replaceAll(RegExp(r'[^a-z0-9]'), '');
-    if (baseUser.isEmpty) baseUser = 'user';
-    var uname = baseUser;
-    var suffix = 1;
-    while (_users.any((u) => u.username.toLowerCase() == uname)) {
-      uname = '$baseUser$suffix';
-      suffix++;
-    }
-
-    // STRICT HEAD ADMIN RULE: ONLY 'rufetmensimli196@gmail.com' becomes Head Admin.
-    final isAdmin = SecurityHelper.isAdminEmail(em);
-
-    final newUser = AppUser(
-      id: 'u_${_uuid.v4().substring(0, 8)}',
-      firstName: fn,
-      lastName: ln,
-      username: uname,
-      email: em,
-      emailVerified: false,
-      phone: phone.trim(),
-      specialty: specialty.trim().isEmpty ? 'Digər' : specialty.trim(),
-      facility: facility.trim(),
-      department: department.trim(),
-      avatarId: avatarId ?? 'av_doctor',
-      passwordHash: SecurityHelper.hashPassword(password),
-      isAdmin: isAdmin,
-      createdAt: DateTime.now(),
-    );
-
-    // Automatically enters the global directory & search index!
-    _users.add(newUser);
-    _currentUserId = newUser.id;
     _rememberMe = true;
-    _commit();
+    _sessionToken = res.body['token'] as String?;
+    final userJson = res.body['user'] as Map<String, dynamic>?;
+    if (_sessionToken == null || userJson == null) {
+      return 'Server cavabı natamamdır.';
+    }
+    final user = AppUser.fromJson(userJson);
+    _currentUserId = user.id;
+    _api.setToken(_sessionToken);
+
+    await refreshFromServer();
+    _api.connectSocket();
     return null;
   }
 
-  void logout() {
+  Future<void> logout() async {
+    if (_sessionToken != null) {
+      await _api.post('/api/auth/logout', {});
+    }
+    _api.disconnectSocket();
+    _api.setToken(null);
+    _sessionToken = null;
     _currentUserId = null;
     _pendingGmailCode = null;
     _pendingGmailEmail = null;
@@ -439,6 +490,15 @@ class AppState extends ChangeNotifier {
       clearAvatar: clearAvatar,
     );
     _commit();
+    _api.patch('/api/me', {
+      if (firstName != null) 'firstName': firstName.trim(),
+      if (lastName != null) 'lastName': lastName.trim(),
+      if (phone != null) 'phone': phone.trim(),
+      if (specialty != null) 'specialty': specialty.trim(),
+      if (facility != null) 'facility': facility.trim(),
+      if (department != null) 'department': department.trim(),
+      if (avatarId != null) 'avatarId': avatarId,
+    });
   }
 
   void setMessagePrivacy(MessagePrivacy privacy) {
@@ -448,6 +508,7 @@ class AppState extends ChangeNotifier {
     if (idx < 0) return;
     _users[idx] = u.copyWith(messagePrivacy: privacy);
     _commit();
+    _api.patch('/api/me', {'messagePrivacy': privacy.name});
   }
 
   void togglePersonalBlock(String targetUserId) {
@@ -459,26 +520,18 @@ class AppState extends ChangeNotifier {
     list.contains(targetUserId) ? list.remove(targetUserId) : list.add(targetUserId);
     _users[idx] = u.copyWith(blockedUserIds: list);
     _commit();
+    _api.patch('/api/me', {'blockedUserIds': list});
   }
 
-  String? changePassword({
+  Future<String?> changePasswordAsync({
     required String oldPassword,
     required String newPassword,
-  }) {
-    final u = currentUser;
-    if (u == null) return 'İstifadəçi tapılmadı.';
-    if (!SecurityHelper.verifyPassword(oldPassword, u.passwordHash)) {
-      return 'Mövcud parol yanlışdır.';
-    }
-    if (newPassword.length < 4) {
-      return 'Yeni parol ən azı 4 simvol olmalıdır.';
-    }
-    final idx = _users.indexWhere((e) => e.id == u.id);
-    _users[idx] = u.copyWith(
-      passwordHash: SecurityHelper.hashPassword(newPassword),
-    );
-    _commit();
-    return null;
+  }) async {
+    final res = await _api.post('/api/me/change-password', {
+      'oldPassword': oldPassword,
+      'newPassword': newPassword,
+    });
+    return res.ok ? null : (res.error ?? 'Şifrə yenilənmədi.');
   }
 
   // ---------------- GMAIL STEP-BY-STEP VERIFICATION ----------------
@@ -489,7 +542,8 @@ class AppState extends ChangeNotifier {
       return 'Düzgün Gmail ünvanı daxil edin (məs: ad@gmail.com).';
     }
     _pendingGmailEmail = clean;
-    _pendingGmailCode = SecurityHelper.generate6DigitCode();
+    _pendingGmailCode =
+        (100000 + DateTime.now().millisecondsSinceEpoch % 900000).toString();
     notifyListeners();
     return null;
   }
@@ -502,16 +556,15 @@ class AppState extends ChangeNotifier {
     if (enteredCode.trim() != _pendingGmailCode) {
       return 'Daxil edilən kod yanlışdır.';
     }
+    final email = _pendingGmailEmail!;
     final idx = _users.indexWhere((e) => e.id == u.id);
     if (idx >= 0) {
-      _users[idx] = u.copyWith(
-        email: _pendingGmailEmail!,
-        emailVerified: true,
-      );
+      _users[idx] = u.copyWith(email: email, emailVerified: true);
     }
     _pendingGmailEmail = null;
     _pendingGmailCode = null;
     _commit();
+    _api.post('/api/me/verify-email', {'email': email});
     return null;
   }
 
@@ -523,14 +576,12 @@ class AppState extends ChangeNotifier {
 
   // ---------------- GLOBAL USER & ROOM SEARCH ----------------
 
-  /// Every registered user is visible in the global network directory & search index.
   List<AppUser> searchUsers(String query) {
     final q = query.trim().toLowerCase();
     final me = currentUser;
     return _users.where((u) {
       if (u.id == _currentUserId) return false;
       if (u.isBlocked && !isCurrentAdmin) return false;
-      // Hide users who personally blocked me from mutual discovery only if not admin
       if (me != null && !isCurrentAdmin && u.blockedUserIds.contains(me.id)) {
         return false;
       }
@@ -540,7 +591,12 @@ class AppState extends ChangeNotifier {
           u.specialty.toLowerCase().contains(q) ||
           u.department.toLowerCase().contains(q) ||
           u.facility.toLowerCase().contains(q);
-    }).toList();
+    }).toList()
+      ..sort((a, b) {
+        // Show online users first for effortless discovery!
+        if (a.isOnline != b.isOnline) return a.isOnline ? -1 : 1;
+        return a.fullName.compareTo(b.fullName);
+      });
   }
 
   List<Room> searchRooms(String query) {
@@ -548,9 +604,7 @@ class AppState extends ChangeNotifier {
     final uid = _currentUserId;
     return _rooms.where((r) {
       final isMember = uid != null && r.memberIds.contains(uid);
-      if (r.roomType == RoomType.inviteOnly && !isMember) {
-        return false;
-      }
+      if (r.roomType == RoomType.inviteOnly && !isMember) return false;
       if (q.isEmpty) return true;
       return r.name.toLowerCase().contains(q) ||
           r.hospitalName.toLowerCase().contains(q) ||
@@ -565,7 +619,7 @@ class AppState extends ChangeNotifier {
     );
   }
 
-  // ---------------- DIRECT MESSAGING & PRIVACY ----------------
+  // ---------------- DIRECT MESSAGING ----------------
 
   String? canMessageUser(String targetUserId) {
     final me = currentUser;
@@ -575,11 +629,8 @@ class AppState extends ChangeNotifier {
     if (me.blockedUserIds.contains(target.id)) {
       return 'Siz bu istifadəçini bloklamısınız.';
     }
-    if (target.blockedUserIds.contains(me.id)) {
+    if (target.blockedUserIds.contains(me.id) || target.isBlocked) {
       return 'Bu istifadəçiyə mesaj göndərə bilməzsiniz.';
-    }
-    if (target.isBlocked) {
-      return 'Bu hesab bloklanıb.';
     }
     switch (target.messagePrivacy) {
       case MessagePrivacy.everyone:
@@ -593,29 +644,19 @@ class AppState extends ChangeNotifier {
     }
   }
 
-  String? sendDirectMessage(String toUserId, String body) {
-    final text = body.trim();
-    if (text.isEmpty) return 'Mesaj boş ola bilməz.';
+  Future<String?> sendDirectMessageAsync(String toUserId, String body) async {
     final err = canMessageUser(toUserId);
     if (err != null) return err;
-
-    final me = currentUser!;
-    final msg = DirectMessage(
-      id: 'dm_${_uuid.v4().substring(0, 8)}',
-      fromUserId: me.id,
-      toUserId: toUserId,
-      body: text,
-      createdAt: DateTime.now(),
-    );
-    _directMessages.add(msg);
-    _pushNotification(
-      type: NotificationType.directMessage,
-      recipientId: toUserId,
-      title: 'Yeni mesaj: ${me.fullName}',
-      body: text,
-      relatedId: me.id,
-    );
-    _commit();
+    final res = await _api.post('/api/messages', {
+      'toUserId': toUserId,
+      'body': body.trim(),
+    });
+    if (!res.ok) return res.error ?? 'Mesaj göndərilmədi.';
+    final msgJson = res.body['message'] as Map<String, dynamic>?;
+    if (msgJson != null) {
+      _directMessages.add(DirectMessage.fromJson(msgJson));
+      _commit();
+    }
     return null;
   }
 
@@ -671,7 +712,10 @@ class AppState extends ChangeNotifier {
         changed = true;
       }
     }
-    if (changed) _commit();
+    if (changed) {
+      _commit();
+      _api.post('/api/messages/read', {'otherUserId': otherUserId});
+    }
   }
 
   // ---------------- ROOMS ----------------
@@ -684,11 +728,8 @@ class AppState extends ChangeNotifier {
 
   List<Room> joinableRoomsOfUser(String userId) {
     return _rooms
-        .where(
-          (r) =>
-              r.memberIds.contains(userId) &&
-              r.roomType != RoomType.inviteOnly,
-        )
+        .where((r) =>
+            r.memberIds.contains(userId) && r.roomType != RoomType.inviteOnly)
         .toList();
   }
 
@@ -700,7 +741,7 @@ class AppState extends ChangeNotifier {
         .toList();
   }
 
-  Room? createRoom({
+  Future<Room?> createRoomAsync({
     required String name,
     required ShiftKind shiftKind,
     required String cityDistrict,
@@ -713,56 +754,25 @@ class AppState extends ChangeNotifier {
     required bool postToAnnouncements,
     required String iconKey,
     String? avatarId,
-  }) {
-    final u = currentUser;
-    if (u == null) return null;
-
-    final effectivePost =
-        roomType == RoomType.inviteOnly ? false : postToAnnouncements;
-    final hashedRoomPass = (roomType == RoomType.passwordRoom &&
-            password != null &&
-            password.trim().isNotEmpty)
-        ? SecurityHelper.hashPassword(password.trim())
-        : null;
-
-    final room = Room(
-      id: 'r_${_uuid.v4().substring(0, 8)}',
-      name: name.trim(),
-      shiftKind: shiftKind,
-      cityDistrict: cityDistrict.trim(),
-      hospitalName: hospitalName.trim(),
-      category: category.trim(),
-      rolePosition: rolePosition.trim(),
-      note: note.trim(),
-      roomType: roomType,
-      passwordHash: hashedRoomPass,
-      postToAnnouncements: effectivePost,
-      iconKey: iconKey,
-      avatarId: avatarId,
-      ownerId: u.id,
-      memberIds: [u.id],
-      createdAt: DateTime.now(),
-    );
-
-    _rooms.insert(0, room);
-
-    if (effectivePost) {
-      _announcements.insert(
-        0,
-        Announcement(
-          id: 'ann_${_uuid.v4().substring(0, 8)}',
-          roomId: room.id,
-          authorId: u.id,
-          title: 'Yeni otaq yaradıldı: ${room.name}',
-          body:
-              '${room.hospitalName} • ${room.shiftKind.label} • ${room.category} (${room.rolePosition})',
-          createdAt: DateTime.now(),
-        ),
-      );
-    }
-
-    _commit();
-    return room;
+  }) async {
+    final res = await _api.post('/api/rooms', {
+      'name': name.trim(),
+      'shiftKind': shiftKind.name,
+      'cityDistrict': cityDistrict.trim(),
+      'hospitalName': hospitalName.trim(),
+      'category': category.trim(),
+      'rolePosition': rolePosition.trim(),
+      'note': note.trim(),
+      'roomType': roomType.name,
+      'password': password,
+      'postToAnnouncements': postToAnnouncements,
+      'iconKey': iconKey,
+      'avatarId': avatarId,
+    });
+    if (!res.ok) return null;
+    await refreshFromServer();
+    final roomJson = res.body['room'] as Map<String, dynamic>?;
+    return roomJson != null ? Room.fromJson(roomJson) : null;
   }
 
   void updateRoomDetails({
@@ -792,74 +802,42 @@ class AppState extends ChangeNotifier {
       iconKey: av?.iconKey ?? r.iconKey,
     );
     _commit();
+    _syncRemote('update_room', {
+      'roomId': roomId,
+      if (name != null) 'name': name.trim(),
+      if (hospitalName != null) 'hospitalName': hospitalName.trim(),
+      if (cityDistrict != null) 'cityDistrict': cityDistrict.trim(),
+      if (category != null) 'category': category.trim(),
+      if (rolePosition != null) 'rolePosition': rolePosition.trim(),
+      if (note != null) 'note': note.trim(),
+      if (shiftKind != null) 'shiftKind': shiftKind.name,
+      if (avatarId != null) 'avatarId': avatarId,
+      'iconKey': av?.iconKey ?? r.iconKey,
+    });
   }
 
   void deleteRoom(String roomId) {
     _rooms.removeWhere((r) => r.id == roomId);
-    _announcements.removeWhere((a) => a.roomId == roomId);
-    _availabilities.removeWhere((a) => a.roomId == roomId);
-    _configs.removeWhere((c) => c.roomId == roomId);
-    _assignments.removeWhere((a) => a.roomId == roomId);
-    _absenceAlerts.removeWhere((a) => a.roomId == roomId);
-    _invites.removeWhere((i) => i.roomId == roomId);
-    _joinRequests.removeWhere((j) => j.roomId == roomId);
-    _swaps.removeWhere((s) => s.roomId == roomId);
     _commit();
+    _syncRemote('delete_room', {'roomId': roomId});
   }
 
-  String? joinRoom(String roomId, {String? password}) {
-    final u = currentUser;
-    final rIdx = _rooms.indexWhere((r) => r.id == roomId);
-    if (u == null || rIdx < 0) return 'Otaq tapılmadı.';
-    final room = _rooms[rIdx];
-
-    if (room.memberIds.contains(u.id)) return null;
-    if (room.blockedUserIds.contains(u.id)) {
-      return 'Siz bu otağa girişdən bloklanmısınız.';
-    }
-    if (room.roomType == RoomType.inviteOnly) {
-      return 'Bu otaq tam gizlidir. Yalnız dəvətlə qoşula bilərsiniz.';
-    }
-    if (room.roomType == RoomType.passwordRoom) {
-      if (password == null || password.trim().isEmpty) {
-        return 'Otaq şifrəsini daxil edin.';
-      }
-      if (room.passwordHash == null ||
-          !SecurityHelper.verifyPassword(password.trim(), room.passwordHash!)) {
-        return 'Otaq şifrəsi yanlışdır.';
-      }
-    }
-
-    _rooms[rIdx] = room.copyWith(memberIds: [...room.memberIds, u.id]);
-    _pushNotification(
-      type: NotificationType.newAnnouncement,
-      recipientId: room.ownerId,
-      title: '${u.fullName} otağa qoşuldu',
-      body: '${room.name} otağında yeni iştirakçı.',
-      roomId: room.id,
-    );
-    _commit();
+  Future<String?> joinRoomAsync(String roomId, {String? password}) async {
+    final res = await _api.post('/api/rooms/$roomId/join', {
+      if (password != null) 'password': password,
+    });
+    if (!res.ok) return res.error ?? 'Otağa qoşulmaq alınmadı.';
+    await refreshFromServer();
     return null;
   }
 
-  // ---------------- JOIN REQUESTS (APPROVAL BY OWNER / SUB-ADMIN) ----------------
+  // ---------------- JOIN REQUESTS ----------------
 
   String? sendJoinRequest(String roomId, {String note = ''}) {
     final u = currentUser;
     final room = roomById(roomId);
     if (u == null || room == null) return 'Otaq tapılmadı.';
     if (room.memberIds.contains(u.id)) return 'Artıq bu otağın üzvüsünüz.';
-    if (room.blockedUserIds.contains(u.id)) {
-      return 'Bu otaqdan bloklanmısınız.';
-    }
-    final exists = _joinRequests.any(
-      (j) =>
-          j.roomId == roomId &&
-          j.userId == u.id &&
-          j.status == InviteStatus.pending,
-    );
-    if (exists) return 'Giriş sorğusu artıq göndərilib.';
-
     final req = RoomJoinRequest(
       id: 'jr_${_uuid.v4().substring(0, 8)}',
       roomId: roomId,
@@ -868,7 +846,11 @@ class AppState extends ChangeNotifier {
       createdAt: DateTime.now(),
     );
     _joinRequests.insert(0, req);
-
+    _syncRemote('set_doc', {
+      'collection': 'joinRequests',
+      'id': req.id,
+      'data': req.toJson(),
+    });
     final approvers = {room.ownerId, ...room.moderatorIds};
     for (final aid in approvers) {
       _pushNotification(
@@ -884,29 +866,38 @@ class AppState extends ChangeNotifier {
     return null;
   }
 
-  List<RoomJoinRequest> pendingJoinRequestsForRoom(String roomId) {
-    return _joinRequests
-        .where((j) => j.roomId == roomId && j.status == InviteStatus.pending)
-        .toList();
-  }
+  List<RoomJoinRequest> pendingJoinRequestsForRoom(String roomId) =>
+      _joinRequests
+          .where((j) => j.roomId == roomId && j.status == InviteStatus.pending)
+          .toList();
 
   void respondToJoinRequest(String requestId, {required bool approve}) {
     final idx = _joinRequests.indexWhere((j) => j.id == requestId);
     if (idx < 0) return;
-    final req = _joinRequests[idx];
-    _joinRequests[idx] = req.copyWith(
+    final req = _joinRequests[idx].copyWith(
       status: approve ? InviteStatus.accepted : InviteStatus.declined,
     );
+    _joinRequests[idx] = req;
+    _syncRemote('set_doc', {
+      'collection': 'joinRequests',
+      'id': req.id,
+      'data': req.toJson(),
+    });
     final room = roomById(req.roomId);
-    if (approve && room != null) {
+    if (approve && room != null && !room.memberIds.contains(req.userId)) {
+      final newMembers = [...room.memberIds, req.userId];
+      final newBlocked =
+          room.blockedUserIds.where((id) => id != req.userId).toList();
       final rIdx = _rooms.indexWhere((r) => r.id == room.id);
-      if (rIdx >= 0 && !room.memberIds.contains(req.userId)) {
-        _rooms[rIdx] = room.copyWith(
-          memberIds: [...room.memberIds, req.userId],
-          blockedUserIds:
-              room.blockedUserIds.where((id) => id != req.userId).toList(),
-        );
-      }
+      _rooms[rIdx] = room.copyWith(
+        memberIds: newMembers,
+        blockedUserIds: newBlocked,
+      );
+      _syncRemote('update_room', {
+        'roomId': room.id,
+        'memberIds': newMembers,
+        'blockedUserIds': newBlocked,
+      });
     }
     _pushNotification(
       type: NotificationType.joinRequest,
@@ -927,15 +918,19 @@ class AppState extends ChangeNotifier {
     if (rIdx < 0) return;
     final room = _rooms[rIdx];
     if (targetUserId == room.ownerId) return;
-
-    _rooms[rIdx] = room.copyWith(
-      memberIds: room.memberIds.where((id) => id != targetUserId).toList(),
-      moderatorIds:
-          room.moderatorIds.where((id) => id != targetUserId).toList(),
-      blockedUserIds: block && !room.blockedUserIds.contains(targetUserId)
-          ? [...room.blockedUserIds, targetUserId]
-          : room.blockedUserIds,
-    );
+    final m = room.memberIds.where((id) => id != targetUserId).toList();
+    final mods = room.moderatorIds.where((id) => id != targetUserId).toList();
+    final blk = block && !room.blockedUserIds.contains(targetUserId)
+        ? [...room.blockedUserIds, targetUserId]
+        : room.blockedUserIds;
+    _rooms[rIdx] =
+        room.copyWith(memberIds: m, moderatorIds: mods, blockedUserIds: blk);
+    _syncRemote('update_room', {
+      'roomId': roomId,
+      'memberIds': m,
+      'moderatorIds': mods,
+      'blockedUserIds': blk,
+    });
     _commit();
   }
 
@@ -944,14 +939,18 @@ class AppState extends ChangeNotifier {
     if (rIdx < 0) return;
     final room = _rooms[rIdx];
     final isBlocked = room.blockedUserIds.contains(targetUserId);
-    _rooms[rIdx] = room.copyWith(
-      blockedUserIds: isBlocked
-          ? room.blockedUserIds.where((id) => id != targetUserId).toList()
-          : [...room.blockedUserIds, targetUserId],
-      memberIds: isBlocked
-          ? room.memberIds
-          : room.memberIds.where((id) => id != targetUserId).toList(),
-    );
+    final blk = isBlocked
+        ? room.blockedUserIds.where((id) => id != targetUserId).toList()
+        : [...room.blockedUserIds, targetUserId];
+    final m = isBlocked
+        ? room.memberIds
+        : room.memberIds.where((id) => id != targetUserId).toList();
+    _rooms[rIdx] = room.copyWith(blockedUserIds: blk, memberIds: m);
+    _syncRemote('update_room', {
+      'roomId': roomId,
+      'memberIds': m,
+      'blockedUserIds': blk,
+    });
     _commit();
   }
 
@@ -960,12 +959,11 @@ class AppState extends ChangeNotifier {
     if (rIdx < 0) return;
     final room = _rooms[rIdx];
     if (targetUserId == room.ownerId) return;
-    final isMod = room.moderatorIds.contains(targetUserId);
-    _rooms[rIdx] = room.copyWith(
-      moderatorIds: isMod
-          ? room.moderatorIds.where((id) => id != targetUserId).toList()
-          : [...room.moderatorIds, targetUserId],
-    );
+    final mods = room.moderatorIds.contains(targetUserId)
+        ? room.moderatorIds.where((id) => id != targetUserId).toList()
+        : [...room.moderatorIds, targetUserId];
+    _rooms[rIdx] = room.copyWith(moderatorIds: mods);
+    _syncRemote('update_room', {'roomId': roomId, 'moderatorIds': mods});
     _commit();
   }
 
@@ -977,22 +975,16 @@ class AppState extends ChangeNotifier {
     final rIdx = _rooms.indexWhere((r) => r.id == roomId);
     if (rIdx < 0) return;
     final room = _rooms[rIdx];
-    String? passHash = room.passwordHash;
-    var clearPass = false;
-    if (roomType == RoomType.passwordRoom) {
-      if (newPassword != null && newPassword.trim().isNotEmpty) {
-        passHash = SecurityHelper.hashPassword(newPassword.trim());
-      }
-    } else {
-      clearPass = true;
-    }
-    _rooms[rIdx] = room.copyWith(
-      roomType: roomType,
-      passwordHash: passHash,
-      clearPassword: clearPass,
-      postToAnnouncements:
-          roomType == RoomType.inviteOnly ? false : room.postToAnnouncements,
-    );
+    final post =
+        roomType == RoomType.inviteOnly ? false : room.postToAnnouncements;
+    _rooms[rIdx] = room.copyWith(roomType: roomType, postToAnnouncements: post);
+    _syncRemote('update_room', {
+      'roomId': roomId,
+      'roomType': roomType.name,
+      'postToAnnouncements': post,
+      if (newPassword != null && newPassword.trim().isNotEmpty)
+        'newPassword': newPassword.trim(),
+    });
     _commit();
   }
 
@@ -1005,14 +997,6 @@ class AppState extends ChangeNotifier {
     if (room.memberIds.contains(toUserId)) {
       return 'İstifadəçi artıq bu otağın üzvüdür.';
     }
-    final existing = _invites.any(
-      (i) =>
-          i.roomId == roomId &&
-          i.toUserId == toUserId &&
-          i.status == InviteStatus.pending,
-    );
-    if (existing) return 'Bu istifadəçiyə artıq dəvət göndərilib.';
-
     final invite = RoomInvite(
       id: 'inv_${_uuid.v4().substring(0, 8)}',
       roomId: roomId,
@@ -1021,7 +1005,11 @@ class AppState extends ChangeNotifier {
       createdAt: DateTime.now(),
     );
     _invites.insert(0, invite);
-
+    _syncRemote('set_doc', {
+      'collection': 'invites',
+      'id': invite.id,
+      'data': invite.toJson(),
+    });
     _pushNotification(
       type: NotificationType.invite,
       recipientId: toUserId,
@@ -1038,32 +1026,31 @@ class AppState extends ChangeNotifier {
   void respondToInvite(String inviteId, {required bool accept}) {
     final idx = _invites.indexWhere((i) => i.id == inviteId);
     if (idx < 0) return;
-    final inv = _invites[idx];
-    _invites[idx] = inv.copyWith(
+    final inv = _invites[idx].copyWith(
       status: accept ? InviteStatus.accepted : InviteStatus.declined,
     );
+    _invites[idx] = inv;
+    _syncRemote('set_doc', {
+      'collection': 'invites',
+      'id': inv.id,
+      'data': inv.toJson(),
+    });
 
     if (accept) {
       final rIdx = _rooms.indexWhere((r) => r.id == inv.roomId);
       if (rIdx >= 0) {
         final room = _rooms[rIdx];
-        final newMembers = room.memberIds.contains(inv.toUserId)
+        final m = room.memberIds.contains(inv.toUserId)
             ? room.memberIds
             : [...room.memberIds, inv.toUserId];
-        _rooms[rIdx] = room.copyWith(
-          memberIds: newMembers,
-          blockedUserIds:
-              room.blockedUserIds.where((id) => id != inv.toUserId).toList(),
-        );
-        final invitedUser = userById(inv.toUserId);
-        _pushNotification(
-          type: NotificationType.newAnnouncement,
-          recipientId: room.ownerId,
-          title: 'Dəvət qəbul edildi',
-          body:
-              '${invitedUser?.fullName ?? 'İstifadəçi'} "${room.name}" otağına qoşuldu.',
-          roomId: room.id,
-        );
+        final blk =
+            room.blockedUserIds.where((id) => id != inv.toUserId).toList();
+        _rooms[rIdx] = room.copyWith(memberIds: m, blockedUserIds: blk);
+        _syncRemote('update_room', {
+          'roomId': room.id,
+          'memberIds': m,
+          'blockedUserIds': blk,
+        });
       }
     }
     _commit();
@@ -1104,7 +1091,6 @@ class AppState extends ChangeNotifier {
     final u = currentUser;
     final room = roomById(roomId);
     if (u == null || room == null) return;
-
     final ann = Announcement(
       id: 'ann_${_uuid.v4().substring(0, 8)}',
       roomId: roomId,
@@ -1117,7 +1103,11 @@ class AppState extends ChangeNotifier {
       createdAt: DateTime.now(),
     );
     _announcements.insert(0, ann);
-
+    _syncRemote('set_doc', {
+      'collection': 'announcements',
+      'id': ann.id,
+      'data': ann.toJson(),
+    });
     for (final mid in room.memberIds) {
       if (mid == u.id) continue;
       _pushNotification(
@@ -1145,24 +1135,37 @@ class AppState extends ChangeNotifier {
   }) {
     final idx = _announcements.indexWhere((a) => a.id == id);
     if (idx < 0) return;
-    _announcements[idx] = _announcements[idx].copyWith(
+    final ann = _announcements[idx].copyWith(
       title: title.trim(),
       body: body.trim(),
       updatedAt: DateTime.now(),
     );
+    _announcements[idx] = ann;
+    _syncRemote('set_doc', {
+      'collection': 'announcements',
+      'id': ann.id,
+      'data': ann.toJson(),
+    });
     _commit();
   }
 
   void deleteAnnouncement(String id) {
     _announcements.removeWhere((a) => a.id == id);
+    _syncRemote('delete_doc', {'collection': 'announcements', 'id': id});
     _commit();
   }
 
   void togglePinAnnouncement(String id) {
     final idx = _announcements.indexWhere((a) => a.id == id);
     if (idx < 0) return;
-    _announcements[idx] =
+    final ann =
         _announcements[idx].copyWith(isPinned: !_announcements[idx].isPinned);
+    _announcements[idx] = ann;
+    _syncRemote('set_doc', {
+      'collection': 'announcements',
+      'id': ann.id,
+      'data': ann.toJson(),
+    });
     _commit();
   }
 
@@ -1171,10 +1174,9 @@ class AppState extends ChangeNotifier {
     if (u == null || body.trim().isEmpty) return;
     final idx = _announcements.indexWhere((a) => a.id == announcementId);
     if (idx < 0) return;
-    final ann = _announcements[idx];
-    _announcements[idx] = ann.copyWith(
+    final ann = _announcements[idx].copyWith(
       comments: [
-        ...ann.comments,
+        ..._announcements[idx].comments,
         AnnouncementComment(
           id: 'c_${_uuid.v4().substring(0, 8)}',
           authorId: u.id,
@@ -1183,10 +1185,16 @@ class AppState extends ChangeNotifier {
         ),
       ],
     );
+    _announcements[idx] = ann;
+    _syncRemote('set_doc', {
+      'collection': 'announcements',
+      'id': ann.id,
+      'data': ann.toJson(),
+    });
     _commit();
   }
 
-  // ---------------- AVAILABILITY & VOTING TRACKING ----------------
+  // ---------------- AVAILABILITY & SCHEDULING ----------------
 
   MemberAvailability availabilityFor(
     String roomId,
@@ -1220,29 +1228,33 @@ class AppState extends ChangeNotifier {
     required int day,
     required bool canWork,
   }) {
-    final idx = _availabilities.indexWhere(
-      (a) =>
-          a.roomId == roomId &&
-          a.userId == userId &&
-          a.year == year &&
-          a.month == month,
-    );
+    final idx = _availabilities.indexWhere((a) =>
+        a.roomId == roomId &&
+        a.userId == userId &&
+        a.year == year &&
+        a.month == month);
+    MemberAvailability updated;
     if (idx >= 0) {
-      final cur = _availabilities[idx];
-      final map = Map<int, bool>.from(cur.dayStatuses)..[day] = canWork;
-      _availabilities[idx] = cur.copyWith(dayStatuses: map);
+      final map = Map<int, bool>.from(_availabilities[idx].dayStatuses)
+        ..[day] = canWork;
+      updated = _availabilities[idx].copyWith(dayStatuses: map);
+      _availabilities[idx] = updated;
     } else {
-      _availabilities.add(
-        MemberAvailability(
-          roomId: roomId,
-          userId: userId,
-          year: year,
-          month: month,
-          dayStatuses: {day: canWork},
-          maxShifts: 10,
-        ),
+      updated = MemberAvailability(
+        roomId: roomId,
+        userId: userId,
+        year: year,
+        month: month,
+        dayStatuses: {day: canWork},
+        maxShifts: 10,
       );
+      _availabilities.add(updated);
     }
+    _syncRemote('set_doc', {
+      'collection': 'availabilities',
+      'id': updated.key,
+      'data': updated.toJson(),
+    });
     _commit();
   }
 
@@ -1253,27 +1265,31 @@ class AppState extends ChangeNotifier {
     required int month,
     required int maxShifts,
   }) {
-    final idx = _availabilities.indexWhere(
-      (a) =>
-          a.roomId == roomId &&
-          a.userId == userId &&
-          a.year == year &&
-          a.month == month,
-    );
+    final idx = _availabilities.indexWhere((a) =>
+        a.roomId == roomId &&
+        a.userId == userId &&
+        a.year == year &&
+        a.month == month);
+    MemberAvailability updated;
     if (idx >= 0) {
-      _availabilities[idx] = _availabilities[idx].copyWith(maxShifts: maxShifts);
+      updated = _availabilities[idx].copyWith(maxShifts: maxShifts);
+      _availabilities[idx] = updated;
     } else {
-      _availabilities.add(
-        MemberAvailability(
-          roomId: roomId,
-          userId: userId,
-          year: year,
-          month: month,
-          dayStatuses: {},
-          maxShifts: maxShifts,
-        ),
+      updated = MemberAvailability(
+        roomId: roomId,
+        userId: userId,
+        year: year,
+        month: month,
+        dayStatuses: {},
+        maxShifts: maxShifts,
       );
+      _availabilities.add(updated);
     }
+    _syncRemote('set_doc', {
+      'collection': 'availabilities',
+      'id': updated.key,
+      'data': updated.toJson(),
+    });
     _commit();
   }
 
@@ -1282,16 +1298,13 @@ class AppState extends ChangeNotifier {
     String userId,
     int year,
     int month,
-  ) {
-    return _availabilities.any(
-      (a) =>
+  ) =>
+      _availabilities.any((a) =>
           a.roomId == roomId &&
           a.userId == userId &&
           a.year == year &&
           a.month == month &&
-          a.dayStatuses.isNotEmpty,
-    );
-  }
+          a.dayStatuses.isNotEmpty);
 
   int remindNonRespondingMembers(String roomId, int year, int month) {
     final room = roomById(roomId);
@@ -1304,7 +1317,7 @@ class AppState extends ChangeNotifier {
           recipientId: mid,
           title: 'Xatırlatma: ${room.name}',
           body:
-              '${AzDates.monthYear(year, month)} ayı üçün uyğunluq seçimlərinizi ("Çıxa bilirəm" / "Çıxa bilmirəm") hələ tamamlamamısınız.',
+              '${AzDates.monthYear(year, month)} ayı üçün uyğunluq seçimlərinizi tamamlamamısınız.',
           roomId: roomId,
         );
         count++;
@@ -1322,21 +1335,23 @@ class AppState extends ChangeNotifier {
   }
 
   void updateScheduleConfig(MonthlyScheduleConfig config) {
-    final idx = _configs.indexWhere(
-      (c) =>
-          c.roomId == config.roomId &&
-          c.year == config.year &&
-          c.month == config.month,
-    );
+    final idx = _configs.indexWhere((c) =>
+        c.roomId == config.roomId &&
+        c.year == config.year &&
+        c.month == config.month);
     if (idx >= 0) {
       _configs[idx] = config;
     } else {
       _configs.add(config);
     }
+    _syncRemote('set_doc', {
+      'collection': 'configs',
+      'id': config.key,
+      'data': config.toJson(),
+    });
     _commit();
   }
 
-  /// Cumulative historical special days per member in this room (excluding current month).
   Map<String, int> historicalSpecialDaysForRoom(
     String roomId,
     int excludeYear,
@@ -1350,8 +1365,6 @@ class AppState extends ChangeNotifier {
     }
     return map;
   }
-
-  // ---------------- AUTOMATIC FAIR SCHEDULER & MANUAL OVERRIDE ----------------
 
   List<ShiftAssignment> assignmentsForRoomMonth(
     String roomId,
@@ -1378,23 +1391,17 @@ class AppState extends ChangeNotifier {
       availabilities: _availabilities,
       allExistingAssignments: _assignments,
     );
-
     _assignments.removeWhere(
       (a) => a.roomId == roomId && a.year == year && a.month == month,
     );
     _assignments.addAll(res.assignments);
+    _syncRemote('replace_room_month_assignments', {
+      'roomId': roomId,
+      'year': year,
+      'month': month,
+      'assignments': res.assignments.map((e) => e.toJson()).toList(),
+    });
     updateScheduleConfig(config.copyWith(isPublished: false));
-
-    if (res.emptyDays.isNotEmpty) {
-      _pushNotification(
-        type: NotificationType.emptySlot,
-        recipientId: room.ownerId,
-        title: 'Boş günlər aşkarlandı (${room.name})',
-        body:
-            '${AzDates.monthYear(year, month)} qaralamasında ${res.emptyDays.length} gün boş qaldı: ${res.emptyDays.take(6).join(', ')}.',
-        roomId: roomId,
-      );
-    }
     _commit();
     return res;
   }
@@ -1403,19 +1410,30 @@ class AppState extends ChangeNotifier {
     _assignments.removeWhere(
       (a) => a.roomId == roomId && a.year == year && a.month == month,
     );
-    final cfg = scheduleConfigFor(roomId, year, month);
-    updateScheduleConfig(cfg.copyWith(isPublished: false));
+    _syncRemote('replace_room_month_assignments', {
+      'roomId': roomId,
+      'year': year,
+      'month': month,
+      'assignments': [],
+    });
+    updateScheduleConfig(
+      scheduleConfigFor(roomId, year, month).copyWith(isPublished: false),
+    );
     _commit();
   }
 
-  /// Manual override: add/remove special day flag on an existing schedule day.
   void toggleSpecialDayOnAssignment(String assignmentId) {
     final idx = _assignments.indexWhere((a) => a.id == assignmentId);
     if (idx < 0) return;
     final a = _assignments[idx];
     final nextVal = !a.isSpecialDay;
-    _assignments[idx] = a.copyWith(isSpecialDay: nextVal);
-
+    final updated = a.copyWith(isSpecialDay: nextVal);
+    _assignments[idx] = updated;
+    _syncRemote('set_doc', {
+      'collection': 'assignments',
+      'id': updated.id,
+      'data': updated.toJson(),
+    });
     final cfg = scheduleConfigFor(a.roomId, a.year, a.month);
     final list = List<int>.from(cfg.specialDays);
     if (nextVal && !list.contains(a.day)) list.add(a.day);
@@ -1423,25 +1441,28 @@ class AppState extends ChangeNotifier {
     updateScheduleConfig(
       cfg.copyWith(noSpecialDays: list.isEmpty, specialDays: list),
     );
-    _commit();
   }
 
-  /// Manual override with exact Azerbaijani automatic notifications!
   void manuallyAssignShift(String assignmentId, String? newUserId) {
     final idx = _assignments.indexWhere((a) => a.id == assignmentId);
     if (idx < 0) return;
     final current = _assignments[idx];
     final oldUserId = current.userId;
     if (oldUserId == newUserId) return;
-
     final room = roomById(current.roomId);
     final dateStr = AzDates.fullNumeric(current.date);
 
-    _assignments[idx] = current.copyWith(
+    final updated = current.copyWith(
       userId: newUserId,
       clearUser: newUserId == null,
       markedAbsent: false,
     );
+    _assignments[idx] = updated;
+    _syncRemote('set_doc', {
+      'collection': 'assignments',
+      'id': updated.id,
+      'data': updated.toJson(),
+    });
 
     if (oldUserId != null) {
       _pushNotification(
@@ -1472,12 +1493,10 @@ class AppState extends ChangeNotifier {
     _commit();
   }
 
-  /// Manual swap of TWO confirmed shifts with exact date-change notifications!
   void swapTwoAssignments(String assignmentIdA, String assignmentIdB) {
     final idxA = _assignments.indexWhere((a) => a.id == assignmentIdA);
     final idxB = _assignments.indexWhere((a) => a.id == assignmentIdB);
     if (idxA < 0 || idxB < 0 || idxA == idxB) return;
-
     final a = _assignments[idxA];
     final b = _assignments[idxB];
     final userA = a.userId;
@@ -1486,16 +1505,16 @@ class AppState extends ChangeNotifier {
     final dateB = AzDates.fullNumeric(b.date);
     final roomName = roomById(a.roomId)?.name ?? '';
 
-    _assignments[idxA] = a.copyWith(
-      userId: userB,
-      clearUser: userB == null,
-      markedAbsent: false,
-    );
-    _assignments[idxB] = b.copyWith(
-      userId: userA,
-      clearUser: userA == null,
-      markedAbsent: false,
-    );
+    final upA = a.copyWith(
+        userId: userB, clearUser: userB == null, markedAbsent: false);
+    final upB = b.copyWith(
+        userId: userA, clearUser: userA == null, markedAbsent: false);
+    _assignments[idxA] = upA;
+    _assignments[idxB] = upB;
+    _syncRemote('set_doc',
+        {'collection': 'assignments', 'id': upA.id, 'data': upA.toJson()});
+    _syncRemote('set_doc',
+        {'collection': 'assignments', 'id': upB.id, 'data': upB.toJson()});
 
     if (userA != null) {
       _pushNotification(
@@ -1506,7 +1525,6 @@ class AppState extends ChangeNotifier {
             'Sənin $dateA tarixindəki növbən $dateB tarixi ilə dəyişdirildi.',
         roomId: a.roomId,
       );
-      _detectAndNotifyConflict(userA, b.year, b.month, b.day);
     }
     if (userB != null) {
       _pushNotification(
@@ -1517,7 +1535,6 @@ class AppState extends ChangeNotifier {
             'Sənin $dateB tarixindəki növbən $dateA tarixi ilə dəyişdirildi.',
         roomId: b.roomId,
       );
-      _detectAndNotifyConflict(userB, a.year, a.month, a.day);
     }
     _commit();
   }
@@ -1526,103 +1543,61 @@ class AppState extends ChangeNotifier {
     final u = currentUser;
     if (u == null) return;
     final idx = _assignments.indexWhere((a) => a.id == assignmentId);
-    if (idx < 0) return;
-    final a = _assignments[idx];
-    if (a.userId != null) return;
-
-    _assignments[idx] = a.copyWith(userId: u.id, markedAbsent: false);
-    final room = roomById(a.roomId);
-    if (room != null) {
-      _pushNotification(
-        type: NotificationType.monthlySchedule,
-        recipientId: room.ownerId,
-        title: 'Boş növbə dolduruldu',
-        body:
-            '${u.fullName} ${AzDates.fullNumeric(a.date)} tarixli ${room.name} boş növbəsini götürdü.',
-        roomId: room.id,
-      );
-    }
-    _detectAndNotifyConflict(u.id, a.year, a.month, a.day);
+    if (idx < 0 || _assignments[idx].userId != null) return;
+    final updated = _assignments[idx].copyWith(userId: u.id, markedAbsent: false);
+    _assignments[idx] = updated;
+    _syncRemote('set_doc', {
+      'collection': 'assignments',
+      'id': updated.id,
+      'data': updated.toJson(),
+    });
+    _detectAndNotifyConflict(u.id, updated.year, updated.month, updated.day);
     _commit();
   }
 
   void publishRoomSchedule(String roomId, int year, int month) {
     final room = roomById(roomId);
     if (room == null) return;
-
-    final emptyDays = <int>[];
-    final touchedUsers = <String, Set<int>>{};
-
+    final updatedMonth = <ShiftAssignment>[];
     for (var i = 0; i < _assignments.length; i++) {
       final a = _assignments[i];
       if (a.roomId == roomId && a.year == year && a.month == month) {
-        _assignments[i] = a.copyWith(isPublished: true);
-        if (a.userId == null) {
-          emptyDays.add(a.day);
-        } else {
-          touchedUsers.putIfAbsent(a.userId!, () => <int>{}).add(a.day);
-        }
+        final pub = a.copyWith(isPublished: true);
+        _assignments[i] = pub;
+        updatedMonth.add(pub);
       }
     }
-
-    final cfg = scheduleConfigFor(roomId, year, month);
-    updateScheduleConfig(
-      cfg.copyWith(isPublished: true, publishedAt: DateTime.now()),
-    );
-
+    _syncRemote('replace_room_month_assignments', {
+      'roomId': roomId,
+      'year': year,
+      'month': month,
+      'assignments': updatedMonth.map((e) => e.toJson()).toList(),
+    });
+    updateScheduleConfig(scheduleConfigFor(roomId, year, month)
+        .copyWith(isPublished: true, publishedAt: DateTime.now()));
     for (final mid in room.memberIds) {
       _pushNotification(
         type: NotificationType.monthlySchedule,
         recipientId: mid,
         title: '${room.name} — cədvəl dərc edildi',
-        body:
-            '${AzDates.monthYear(year, month)} növbə cədvəli təsdiqləndi və "Növbələrim" təqviminə əlavə olundu.',
+        body: '${AzDates.monthYear(year, month)} növbə cədvəli təsdiqləndi.',
         roomId: roomId,
       );
     }
-
-    if (emptyDays.isNotEmpty) {
-      final label = emptyDays.toSet().toList()..sort();
-      for (final mid in room.memberIds) {
-        _pushNotification(
-          type: NotificationType.emptySlot,
-          recipientId: mid,
-          title: 'Boş növbə günləri var (${room.name})',
-          body:
-              '${AzDates.monthYear(year, month)} cədvəlində ${label.join(', ')} tarixləri boşdur.',
-          roomId: roomId,
-        );
-      }
-    }
-
-    touchedUsers.forEach((uid, days) {
-      for (final d in days) {
-        _detectAndNotifyConflict(uid, year, month, d);
-      }
-    });
-
     _commit();
   }
 
-  // ---------------- UNIFIED 'NÖVBƏLƏRİM' & CONFLICT DETECTION ----------------
-
-  List<ShiftAssignment> myShiftsForMonth(
-    int year,
-    int month, [
-    String? userId,
-  ]) {
+  List<ShiftAssignment> myShiftsForMonth(int year, int month, [String? userId]) {
     final uid = userId ?? _currentUserId;
     if (uid == null) return [];
     final myRoomIds = myRooms(uid).map((r) => r.id).toSet();
     final list = _assignments
-        .where(
-          (a) =>
-              a.userId == uid &&
-              a.isPublished &&
-              a.year == year &&
-              a.month == month &&
-              myRoomIds.contains(a.roomId),
-        )
+        .where((a) =>
+            a.userId == uid &&
+            a.isPublished &&
+            a.year == year &&
+            a.month == month &&
+            myRoomIds.contains(a.roomId))
         .toList();
     list.sort((a, b) => a.day.compareTo(b.day));
     return list;
@@ -1644,14 +1619,12 @@ class AppState extends ChangeNotifier {
 
   void _detectAndNotifyConflict(String userId, int year, int month, int day) {
     final sameDay = _assignments
-        .where(
-          (a) =>
-              a.userId == userId &&
-              a.isPublished &&
-              a.year == year &&
-              a.month == month &&
-              a.day == day,
-        )
+        .where((a) =>
+            a.userId == userId &&
+            a.isPublished &&
+            a.year == year &&
+            a.month == month &&
+            a.day == day)
         .toList();
     if (sameDay.length < 2) return;
     final roomNames = sameDay
@@ -1668,20 +1641,20 @@ class AppState extends ChangeNotifier {
     );
   }
 
-  // ---------------- ABSENCE ALERTS ----------------
+  // ---------------- ABSENCE ALERTS & SWAPS ----------------
 
   void reportAbsence(String assignmentId) {
     final u = currentUser;
     if (u == null) return;
     final idx = _assignments.indexWhere((a) => a.id == assignmentId);
     if (idx < 0) return;
-    final a = _assignments[idx];
+    final a = _assignments[idx].copyWith(markedAbsent: true, absentUserId: u.id);
+    _assignments[idx] = a;
+    _syncRemote('set_doc',
+        {'collection': 'assignments', 'id': a.id, 'data': a.toJson()});
     final room = roomById(a.roomId);
     if (room == null) return;
 
-    _assignments[idx] = a.copyWith(markedAbsent: true, absentUserId: u.id);
-
-    final others = room.memberIds.where((id) => id != u.id).toList();
     final alert = AbsenceAlert(
       id: 'abs_${_uuid.v4().substring(0, 8)}',
       roomId: room.id,
@@ -1696,23 +1669,28 @@ class AppState extends ChangeNotifier {
       createdAt: DateTime.now(),
     );
     _absenceAlerts.insert(0, alert);
+    _syncRemote('set_doc', {
+      'collection': 'absenceAlerts',
+      'id': alert.id,
+      'data': alert.toJson(),
+    });
 
     final dateStr = AzDates.fullNumeric(a.date);
     _pushNotification(
       type: NotificationType.absenceAlert,
       recipientId: room.ownerId,
       title: 'Otaq sahibi üçün: ${u.fullName} növbəyə gələ bilmir',
-      body:
-          '$dateStr tarixində ${room.name} (${room.hospitalName}) növbəsinə gələ bilməyəcək.',
+      body: '$dateStr tarixində ${room.name} (${room.hospitalName}) növbəsinə gələ bilməyəcək.',
       roomId: room.id,
       relatedId: alert.id,
     );
-    for (final mid in others) {
+    for (final mid in room.memberIds) {
+      if (mid == u.id) continue;
       _pushNotification(
         type: NotificationType.vacantOffer,
         recipientId: mid,
         title:
-            'Digər iştirakçılara: $dateStr tarixində ${room.name} (${room.hospitalName}) növbəsi boşaldı.',
+            'Digər iştirakçılara: $dateStr tarixində ${room.name} növbəsi boşaldı.',
         body: 'Doldurmaq istəyirsiniz?',
         roomId: room.id,
         relatedId: alert.id,
@@ -1727,45 +1705,37 @@ class AppState extends ChangeNotifier {
     final idx = _absenceAlerts.indexWhere((a) => a.id == alertId);
     if (idx < 0) return;
     final alert = _absenceAlerts[idx];
-    final responses = Map<String, String>.from(alert.userResponses);
-    responses[u.id] = accept ? 'accepted' : 'declined';
-
+    final responses = Map<String, String>.from(alert.userResponses)
+      ..[u.id] = accept ? 'accepted' : 'declined';
     final coming = List<String>.from(alert.comingUserIds)..remove(u.id);
     final notComing = List<String>.from(alert.notComingUserIds)..remove(u.id);
-
     if (accept) {
       coming.add(u.id);
       final sIdx = _assignments.indexWhere((s) => s.id == alert.assignmentId);
       if (sIdx >= 0) {
-        final s = _assignments[sIdx];
-        _assignments[sIdx] = s.copyWith(userId: u.id, markedAbsent: false);
-        _detectAndNotifyConflict(u.id, s.year, s.month, s.day);
-      }
-      final room = roomById(alert.roomId);
-      if (room != null) {
-        _pushNotification(
-          type: NotificationType.monthlySchedule,
-          recipientId: room.ownerId,
-          title: 'Növbə dolduruldu: ${u.fullName}',
-          body:
-              '${u.fullName} ${AzDates.fullNumeric(alert.date)} tarixli ${room.name} növbəsini qəbul etdi.',
-          roomId: room.id,
-        );
+        final s =
+            _assignments[sIdx].copyWith(userId: u.id, markedAbsent: false);
+        _assignments[sIdx] = s;
+        _syncRemote('set_doc',
+            {'collection': 'assignments', 'id': s.id, 'data': s.toJson()});
       }
     } else {
       notComing.add(u.id);
     }
-
-    _absenceAlerts[idx] = alert.copyWith(
+    final upAlert = alert.copyWith(
       comingUserIds: coming,
       notComingUserIds: notComing,
       userResponses: responses,
       filledByUserId: accept ? u.id : alert.filledByUserId,
     );
+    _absenceAlerts[idx] = upAlert;
+    _syncRemote('set_doc', {
+      'collection': 'absenceAlerts',
+      'id': upAlert.id,
+      'data': upAlert.toJson(),
+    });
     _commit();
   }
-
-  // ---------------- SWAP REQUESTS ----------------
 
   void createSwapRequest({
     required String assignmentId,
@@ -1777,7 +1747,6 @@ class AppState extends ChangeNotifier {
     final a = _assignments.firstWhere((e) => e.id == assignmentId);
     final room = roomById(a.roomId);
     if (room == null) return;
-
     final req = SwapRequest(
       id: 'sw_${_uuid.v4().substring(0, 8)}',
       roomId: room.id,
@@ -1788,7 +1757,8 @@ class AppState extends ChangeNotifier {
       createdAt: DateTime.now(),
     );
     _swaps.insert(0, req);
-
+    _syncRemote('set_doc',
+        {'collection': 'swaps', 'id': req.id, 'data': req.toJson()});
     _pushNotification(
       type: NotificationType.swapRequest,
       recipientId: room.ownerId,
@@ -1804,33 +1774,22 @@ class AppState extends ChangeNotifier {
   void resolveSwapRequest(String swapId, {required bool approve}) {
     final idx = _swaps.indexWhere((s) => s.id == swapId);
     if (idx < 0) return;
-    final req = _swaps[idx];
-    _swaps[idx] =
-        req.copyWith(status: approve ? SwapStatus.approved : SwapStatus.rejected);
+    final req = _swaps[idx].copyWith(
+      status: approve ? SwapStatus.approved : SwapStatus.rejected,
+    );
+    _swaps[idx] = req;
+    _syncRemote('set_doc',
+        {'collection': 'swaps', 'id': req.id, 'data': req.toJson()});
     if (approve && req.toUserId != null) {
       final sIdx = _assignments.indexWhere((a) => a.id == req.assignmentId);
       if (sIdx >= 0) {
-        final s = _assignments[sIdx];
-        final dateStr = AzDates.fullNumeric(s.date);
-        _assignments[sIdx] =
-            s.copyWith(userId: req.toUserId, markedAbsent: false);
-        _pushNotification(
-          type: NotificationType.scheduleChange,
-          recipientId: req.toUserId!,
-          title: 'Yeni növbəyə yazıldınız',
-          body: 'Sən $dateStr tarixində növbəyə yazıldın.',
-          roomId: req.roomId,
-        );
-        _detectAndNotifyConflict(req.toUserId!, s.year, s.month, s.day);
+        final s = _assignments[sIdx]
+            .copyWith(userId: req.toUserId, markedAbsent: false);
+        _assignments[sIdx] = s;
+        _syncRemote('set_doc',
+            {'collection': 'assignments', 'id': s.id, 'data': s.toJson()});
       }
     }
-    _pushNotification(
-      type: NotificationType.swapRequest,
-      recipientId: req.fromUserId,
-      title: approve ? 'Dəyişdirmə təsdiqləndi' : 'Dəyişdirmə rədd edildi',
-      body: roomById(req.roomId)?.name ?? '',
-      roomId: req.roomId,
-    );
     _commit();
   }
 
@@ -1846,14 +1805,16 @@ class AppState extends ChangeNotifier {
     return list;
   }
 
-  int get unreadNotificationCount {
-    return notificationsForCurrentUser().where((n) => !n.isRead).length;
-  }
+  int get unreadNotificationCount =>
+      notificationsForCurrentUser().where((n) => !n.isRead).length;
 
   void markNotificationRead(String id) {
     final idx = _notifications.indexWhere((n) => n.id == id);
     if (idx < 0 || _notifications[idx].isRead) return;
-    _notifications[idx] = _notifications[idx].copyWith(isRead: true);
+    final n = _notifications[idx].copyWith(isRead: true);
+    _notifications[idx] = n;
+    _syncRemote('set_doc',
+        {'collection': 'notifications', 'id': n.id, 'data': n.toJson()});
     _commit();
   }
 
@@ -1865,6 +1826,7 @@ class AppState extends ChangeNotifier {
         _notifications[i] = _notifications[i].copyWith(isRead: true);
       }
     }
+    _syncRemote('mark_all_notifs_read', {});
     _commit();
   }
 
@@ -1876,26 +1838,27 @@ class AppState extends ChangeNotifier {
     String? roomId,
     String? relatedId,
   }) {
-    _notifications.insert(
-      0,
-      AppNotification(
-        id: 'n_${_uuid.v4().substring(0, 8)}',
-        type: type,
-        recipientId: recipientId,
-        title: title,
-        body: body,
-        roomId: roomId,
-        relatedId: relatedId,
-        createdAt: DateTime.now(),
-      ),
+    final n = AppNotification(
+      id: 'n_${_uuid.v4().substring(0, 8)}',
+      type: type,
+      recipientId: recipientId,
+      title: title,
+      body: body,
+      roomId: roomId,
+      relatedId: relatedId,
+      createdAt: DateTime.now(),
     );
+    _notifications.insert(0, n);
+    _syncRemote('set_doc',
+        {'collection': 'notifications', 'id': n.id, 'data': n.toJson()});
   }
 
-  // ---------------- HEAD ADMIN & ASSISTANT ADMIN CONTROLS ----------------
+  // ---------------- HEAD ADMIN & ASSISTANT ADMIN ----------------
 
   void adminUpdatePlatformRules(String rules) {
     if (!isCurrentAdmin) return;
     _platformRules = rules;
+    _syncRemote('admin_update_meta', {'platformRules': rules});
     _commit();
   }
 
@@ -1903,7 +1866,9 @@ class AppState extends ChangeNotifier {
     if (!canBlockUsers) return;
     final idx = _users.indexWhere((u) => u.id == userId);
     if (idx < 0 || _users[idx].isAdmin) return;
-    _users[idx] = _users[idx].copyWith(isBlocked: !_users[idx].isBlocked);
+    final next = !_users[idx].isBlocked;
+    _users[idx] = _users[idx].copyWith(isBlocked: next);
+    _syncRemote('admin_update_user', {'userId': userId, 'isBlocked': next});
     _commit();
   }
 
@@ -1915,19 +1880,23 @@ class AppState extends ChangeNotifier {
     if (!isCurrentAdmin) return;
     final idx = _users.indexWhere((u) => u.id == userId);
     if (idx < 0 || _users[idx].isAdmin) return;
-    _users[idx] = _users[idx].copyWith(
-      isSubAdmin: enabled,
-      subAdminPermissions: enabled ? permissions : const SubAdminPermissions(),
-    );
+    final p = enabled ? permissions : const SubAdminPermissions();
+    _users[idx] =
+        _users[idx].copyWith(isSubAdmin: enabled, subAdminPermissions: p);
+    _syncRemote('admin_update_user', {
+      'userId': userId,
+      'isSubAdmin': enabled,
+      'subAdminPermissions': p.toJson(),
+    });
     _commit();
   }
 
-  // Department / Category management (Head Admin or authorized Sub-Admin)
   void adminAddDepartment(String name) {
     if (!canManageDepartments) return;
     final clean = name.trim();
     if (clean.isEmpty || _departments.contains(clean)) return;
     _departments.add(clean);
+    _syncRemote('admin_update_meta', {'departments': _departments});
     _commit();
   }
 
@@ -1937,30 +1906,32 @@ class AppState extends ChangeNotifier {
     final idx = _departments.indexOf(oldName);
     if (idx < 0 || clean.isEmpty) return;
     _departments[idx] = clean;
-    for (var i = 0; i < _rooms.length; i++) {
-      if (_rooms[i].category == oldName) {
-        _rooms[i] = _rooms[i].copyWith(category: clean);
-      }
-    }
+    _syncRemote('admin_update_meta', {'departments': _departments});
     _commit();
   }
 
   void adminDeleteDepartment(String name) {
     if (!canManageDepartments) return;
     _departments.remove(name);
+    _syncRemote('admin_update_meta', {'departments': _departments});
     _commit();
   }
 
-  // Medical Avatar Library management (Head Admin or authorized Sub-Admin)
   void adminAddAvatar(MedicalAvatar avatar) {
     if (!canManageAvatars) return;
     _avatarLibrary.add(avatar);
+    _syncRemote('admin_update_meta', {
+      'avatarLibrary': _avatarLibrary.map((e) => e.toJson()).toList(),
+    });
     _commit();
   }
 
   void adminDeleteAvatar(String avatarId) {
     if (!canManageAvatars) return;
     _avatarLibrary.removeWhere((a) => a.id == avatarId);
+    _syncRemote('admin_update_meta', {
+      'avatarLibrary': _avatarLibrary.map((e) => e.toJson()).toList(),
+    });
     _commit();
   }
 

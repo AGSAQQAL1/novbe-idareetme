@@ -38,6 +38,7 @@ class AvatarBadge extends StatelessWidget {
   final Color? bgColor;
   final Color? textColor;
   final MedicalAvatar? avatar;
+  final bool? isOnline;
 
   const AvatarBadge({
     super.key,
@@ -46,15 +47,17 @@ class AvatarBadge extends StatelessWidget {
     this.bgColor,
     this.textColor,
     this.avatar,
+    this.isOnline,
   });
 
   @override
   Widget build(BuildContext context) {
+    Widget circle;
     if (avatar != null) {
       final isDark = Theme.of(context).brightness == Brightness.dark;
       final bg = Color(avatar!.bgValue);
       final fg = Color(avatar!.colorValue);
-      return Container(
+      circle = Container(
         width: size,
         height: size,
         decoration: BoxDecoration(
@@ -69,23 +72,54 @@ class AvatarBadge extends StatelessWidget {
           size: size * 0.52,
         ),
       );
+    } else {
+      circle = Container(
+        width: size,
+        height: size,
+        decoration: BoxDecoration(
+          color: bgColor ?? const Color(0xFF475569),
+          shape: BoxShape.circle,
+        ),
+        alignment: Alignment.center,
+        child: Text(
+          initials,
+          style: TextStyle(
+            color: textColor ?? Colors.white,
+            fontSize: size * 0.36,
+            fontWeight: FontWeight.w700,
+          ),
+        ),
+      );
     }
 
-    return Container(
+    if (isOnline == null) return circle;
+    final dotSize = (size * 0.28).clamp(9.0, 18.0);
+    return SizedBox(
       width: size,
       height: size,
-      decoration: BoxDecoration(
-        color: bgColor ?? const Color(0xFF475569),
-        shape: BoxShape.circle,
-      ),
-      alignment: Alignment.center,
-      child: Text(
-        initials,
-        style: TextStyle(
-          color: textColor ?? Colors.white,
-          fontSize: size * 0.36,
-          fontWeight: FontWeight.w700,
-        ),
+      child: Stack(
+        clipBehavior: Clip.none,
+        children: [
+          circle,
+          Positioned(
+            right: 0,
+            bottom: 0,
+            child: Container(
+              width: dotSize,
+              height: dotSize,
+              decoration: BoxDecoration(
+                color: isOnline!
+                    ? const Color(0xFF26A96C)
+                    : const Color(0xFF94A3B8),
+                shape: BoxShape.circle,
+                border: Border.all(
+                  color: Theme.of(context).scaffoldBackgroundColor,
+                  width: 1.8,
+                ),
+              ),
+            ),
+          ),
+        ],
       ),
     );
   }

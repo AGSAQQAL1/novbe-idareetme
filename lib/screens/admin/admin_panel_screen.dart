@@ -384,6 +384,7 @@ class _AdminPanelScreenState extends State<AdminPanelScreen>
                 initials: u.initials,
                 size: 42,
                 avatar: state.avatarById(u.avatarId),
+                isOnline: u.isOnline,
               ),
               const SizedBox(width: 10),
               Expanded(
