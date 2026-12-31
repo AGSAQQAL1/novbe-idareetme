@@ -5,6 +5,7 @@ import '../../core/theme.dart';
 import '../../models/models.dart';
 import '../../state/app_state.dart';
 import '../../widgets/common_widgets.dart';
+import '../messages/chat_screen.dart';
 import '../rooms/room_detail_screen.dart';
 
 class NotificationsScreen extends StatefulWidget {
@@ -47,10 +48,12 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
                 ),
                 _filterChip(ctx, NotificationType.absenceAlert, 'Gələ bilməmə'),
                 _filterChip(ctx, NotificationType.vacantOffer, 'Boş növbə təklifi'),
+                _filterChip(ctx, NotificationType.scheduleChange, 'Cədvəl dəyişikliyi'),
+                _filterChip(ctx, NotificationType.joinRequest, 'Giriş sorğusu'),
                 _filterChip(ctx, NotificationType.monthlySchedule, 'Yeni növbə elanı'),
                 _filterChip(ctx, NotificationType.conflict, 'Toqquşma'),
                 _filterChip(ctx, NotificationType.invite, 'Dəvət'),
-                _filterChip(ctx, NotificationType.emptySlot, 'Boş gün'),
+                _filterChip(ctx, NotificationType.directMessage, 'Mesaj'),
               ],
             ),
             const SizedBox(height: 8),
@@ -101,7 +104,7 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
       appBar: AppBar(
         centerTitle: false,
         title: Text(
-          'Bildirişlər',
+          state.tr('nav_notifs'),
           style: TextStyle(
             fontSize: 26,
             fontWeight: FontWeight.w800,
@@ -139,7 +142,6 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
           : ListView(
               padding: const EdgeInsets.fromLTRB(16, 6, 16, 26),
               children: [
-                // AMBER SECTION: Növbəyə gələ bilməmə xəbərdarlıqları
                 if (absenceAlerts.isNotEmpty) ...[
                   Container(
                     padding: const EdgeInsets.all(14),
@@ -183,14 +185,10 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
                   ),
                   const SizedBox(height: 16),
                 ],
-
-                // OTHER IMPORTANT ALERTS (Conflicts, Invites, Empty Slots, Swaps)
                 ...otherItems.map((n) => Padding(
                       padding: const EdgeInsets.only(bottom: 10),
                       child: _buildStandardAlertCard(state, n),
                     )),
-
-                // BLUE SECTION: Yeni növbə elanı
                 if (announcementItems.isNotEmpty) ...[
                   Container(
                     padding: const EdgeInsets.all(14),
@@ -261,7 +259,6 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
     );
   }
 
-  /// Real-time Attendance Tracking Panel matching mockup photo-20261231-065055-xf7l0j.png
   Widget _buildOwnerTrackingCard(
     AppState state,
     AppNotification n,
@@ -278,12 +275,6 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
       decoration: BoxDecoration(
         color: context.cardBg,
         borderRadius: BorderRadius.circular(18),
-        boxShadow: [
-          BoxShadow(
-            color: AppColors.teal.withValues(alpha: 0.25),
-            blurRadius: 12,
-          ),
-        ],
       ),
       child: InkWell(
         onTap: () {
@@ -330,8 +321,6 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
               ),
             ),
             const SizedBox(height: 8),
-
-            // Segmented green/red real-time ratio bar
             Row(
               children: [
                 if (coming.isNotEmpty)
@@ -404,9 +393,7 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
                   Text(
                     'Gələcəklər (${coming.length})',
                     style: const TextStyle(
-                      fontWeight: FontWeight.w700,
-                      fontSize: 13.5,
-                    ),
+                        fontWeight: FontWeight.w700, fontSize: 13.5),
                   ),
                 ],
               ),
@@ -430,9 +417,7 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
                   Text(
                     'Gələ bilməyənlər (${notComing.length})',
                     style: const TextStyle(
-                      fontWeight: FontWeight.w700,
-                      fontSize: 13.5,
-                    ),
+                        fontWeight: FontWeight.w700, fontSize: 13.5),
                   ),
                 ],
               ),
@@ -501,7 +486,6 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
     );
   }
 
-  /// Interactive expandable vacant shift offer matching mockup photo-20261231-065055-95xbrh.png
   Widget _buildInteractiveOfferCard(
     AppState state,
     AppNotification n,
@@ -516,14 +500,6 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
       decoration: BoxDecoration(
         color: context.cardBg,
         borderRadius: BorderRadius.circular(18),
-        boxShadow: isExpanded
-            ? [
-                BoxShadow(
-                  color: AppColors.tealBright.withValues(alpha: 0.45),
-                  blurRadius: 12,
-                ),
-              ]
-            : null,
       ),
       child: InkWell(
         onTap: () {
@@ -592,22 +568,16 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
                         ScaffoldMessenger.of(context).showSnackBar(
                           const SnackBar(
                             content: Text(
-                                'Təşəkkürlər! Növbə sizə təyin olundu və "Növbələrim" təqviminə əlavə edildi.'),
+                                'Təşəkkürlər! Növbə sizə təyin olundu və təqvimə əlavə edildi.'),
                           ),
                         );
                       },
                       style: ElevatedButton.styleFrom(
                         backgroundColor: AppColors.navyDark,
                         minimumSize: const Size(0, 44),
-                        shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(24),
-                        ),
                       ),
-                      child: const Text(
-                        'Hə, götürürəm',
-                        style: TextStyle(
-                            fontSize: 13.5, fontWeight: FontWeight.w700),
-                      ),
+                      child: const Text('Hə, götürürəm',
+                          style: TextStyle(fontSize: 13)),
                     ),
                   ),
                   const SizedBox(width: 10),
@@ -624,9 +594,6 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
                       style: OutlinedButton.styleFrom(
                         minimumSize: const Size(0, 44),
                         side: BorderSide(color: context.primaryText),
-                        shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(24),
-                        ),
                       ),
                       child: Text(
                         'Götürə bilmərəm',
@@ -650,113 +617,168 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
   Widget _buildStandardAlertCard(AppState state, AppNotification n) {
     final isConflict = n.type == NotificationType.conflict;
     final isInvite = n.type == NotificationType.invite;
+    final isJoinReq = n.type == NotificationType.joinRequest;
+    final isDM = n.type == NotificationType.directMessage;
+    final isSchedChange = n.type == NotificationType.scheduleChange;
+
     final invite =
         isInvite && n.relatedId != null ? state.inviteById(n.relatedId!) : null;
+    final joinReq = isJoinReq && n.relatedId != null
+        ? state.joinRequestById(n.relatedId!)
+        : null;
 
-    return Container(
-      padding: const EdgeInsets.all(14),
-      decoration: BoxDecoration(
-        color: isConflict
-            ? AppColors.redSoft.withValues(alpha: context.isDark ? 0.2 : 1)
-            : context.cardBg,
-        borderRadius: BorderRadius.circular(18),
-        border: Border.all(
+    return InkWell(
+      borderRadius: BorderRadius.circular(18),
+      onTap: () {
+        state.markNotificationRead(n.id);
+        if (isDM && n.relatedId != null) {
+          Navigator.of(context).push(
+            MaterialPageRoute(
+              builder: (_) => ChatScreen(otherUserId: n.relatedId!),
+            ),
+          );
+        }
+      },
+      child: Container(
+        padding: const EdgeInsets.all(14),
+        decoration: BoxDecoration(
           color: isConflict
-              ? AppColors.red.withValues(alpha: 0.5)
-              : context.softBorder,
+              ? AppColors.redSoft.withValues(alpha: context.isDark ? 0.2 : 1)
+              : isSchedChange
+                  ? AppColors.tealSurface
+                      .withValues(alpha: context.isDark ? 0.2 : 1)
+                  : context.cardBg,
+          borderRadius: BorderRadius.circular(18),
+          border: Border.all(
+            color: isConflict
+                ? AppColors.red.withValues(alpha: 0.5)
+                : isSchedChange
+                    ? AppColors.teal.withValues(alpha: 0.45)
+                    : context.softBorder,
+          ),
         ),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            children: [
-              Icon(
-                isConflict
-                    ? Icons.error_outline_rounded
-                    : isInvite
-                        ? Icons.mail_outline_rounded
-                        : Icons.info_outline_rounded,
-                color: isConflict ? AppColors.red : AppColors.primaryBlue,
-                size: 20,
-              ),
-              const SizedBox(width: 8),
-              Expanded(
-                child: Text(
-                  n.title,
-                  style: TextStyle(
-                    fontWeight: FontWeight.w700,
-                    fontSize: 14.5,
-                    color: isConflict ? AppColors.red : context.primaryText,
-                  ),
-                ),
-              ),
-              Text(
-                AzDates.relativeTime(n.createdAt),
-                style: TextStyle(fontSize: 11, color: context.mutedText),
-              ),
-            ],
-          ),
-          const SizedBox(height: 5),
-          Text(
-            n.body,
-            style: TextStyle(fontSize: 13, color: context.mutedText),
-          ),
-          if (invite != null && invite.status == InviteStatus.pending) ...[
-            const SizedBox(height: 10),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
             Row(
               children: [
-                Expanded(
-                  child: ElevatedButton(
-                    onPressed: () {
-                      state.respondToInvite(invite.id, accept: true);
-                      state.markNotificationRead(n.id);
-                      if (n.roomId != null) {
-                        Navigator.of(context).push(
-                          MaterialPageRoute(
-                            builder: (_) =>
-                                RoomDetailScreen(roomId: n.roomId!),
-                          ),
-                        );
-                      }
-                    },
-                    style: ElevatedButton.styleFrom(
-                      backgroundColor: AppColors.green,
-                      minimumSize: const Size(0, 40),
-                    ),
-                    child: const Text('Qəbul et (Birbaşa giriş)'),
-                  ),
+                Icon(
+                  isConflict
+                      ? Icons.error_outline_rounded
+                      : isInvite
+                          ? Icons.mail_outline_rounded
+                          : isJoinReq
+                              ? Icons.person_add_outlined
+                              : isDM
+                                  ? Icons.chat_bubble_outline_rounded
+                                  : isSchedChange
+                                      ? Icons.event_repeat_rounded
+                                      : Icons.info_outline_rounded,
+                  color: isConflict
+                      ? AppColors.red
+                      : isSchedChange
+                          ? AppColors.teal
+                          : AppColors.primaryBlue,
+                  size: 20,
                 ),
                 const SizedBox(width: 8),
                 Expanded(
-                  child: OutlinedButton(
-                    onPressed: () {
-                      state.respondToInvite(invite.id, accept: false);
-                      state.markNotificationRead(n.id);
-                    },
-                    style: OutlinedButton.styleFrom(
-                      minimumSize: const Size(0, 40),
+                  child: Text(
+                    n.title,
+                    style: TextStyle(
+                      fontWeight: FontWeight.w700,
+                      fontSize: 14.5,
+                      color: isConflict ? AppColors.red : context.primaryText,
                     ),
-                    child: const Text('İmtina et'),
                   ),
+                ),
+                Text(
+                  AzDates.relativeTime(n.createdAt),
+                  style: TextStyle(fontSize: 11, color: context.mutedText),
                 ),
               ],
             ),
-          ] else if (invite != null) ...[
-            const SizedBox(height: 8),
-            StatusPill(
-              text: invite.status == InviteStatus.accepted
-                  ? 'Dəvət qəbul edildi'
-                  : 'İmtina edildi',
-              bgColor: invite.status == InviteStatus.accepted
-                  ? AppColors.greenSoft
-                  : AppColors.redSoft,
-              textColor: invite.status == InviteStatus.accepted
-                  ? AppColors.green
-                  : AppColors.red,
+            const SizedBox(height: 5),
+            Text(
+              n.body,
+              style: TextStyle(fontSize: 13, color: context.mutedText),
             ),
+            if (invite != null && invite.status == InviteStatus.pending) ...[
+              const SizedBox(height: 10),
+              Row(
+                children: [
+                  Expanded(
+                    child: ElevatedButton(
+                      onPressed: () {
+                        state.respondToInvite(invite.id, accept: true);
+                        state.markNotificationRead(n.id);
+                        if (n.roomId != null) {
+                          Navigator.of(context).push(
+                            MaterialPageRoute(
+                              builder: (_) =>
+                                  RoomDetailScreen(roomId: n.roomId!),
+                            ),
+                          );
+                        }
+                      },
+                      style: ElevatedButton.styleFrom(
+                        backgroundColor: AppColors.green,
+                        minimumSize: const Size(0, 40),
+                      ),
+                      child: const Text('Qəbul et'),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: OutlinedButton(
+                      onPressed: () {
+                        state.respondToInvite(invite.id, accept: false);
+                        state.markNotificationRead(n.id);
+                      },
+                      style: OutlinedButton.styleFrom(
+                        minimumSize: const Size(0, 40),
+                      ),
+                      child: const Text('İmtina et'),
+                    ),
+                  ),
+                ],
+              ),
+            ],
+            if (joinReq != null && joinReq.status == InviteStatus.pending) ...[
+              const SizedBox(height: 10),
+              Row(
+                children: [
+                  Expanded(
+                    child: ElevatedButton(
+                      onPressed: () {
+                        state.respondToJoinRequest(joinReq.id, approve: true);
+                        state.markNotificationRead(n.id);
+                      },
+                      style: ElevatedButton.styleFrom(
+                        backgroundColor: AppColors.green,
+                        minimumSize: const Size(0, 40),
+                      ),
+                      child: const Text('Təsdiqlə'),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: OutlinedButton(
+                      onPressed: () {
+                        state.respondToJoinRequest(joinReq.id, approve: false);
+                        state.markNotificationRead(n.id);
+                      },
+                      style: OutlinedButton.styleFrom(
+                        minimumSize: const Size(0, 40),
+                      ),
+                      child: const Text('Rədd et'),
+                    ),
+                  ),
+                ],
+              ),
+            ],
           ],
-        ],
+        ),
       ),
     );
   }

@@ -6,6 +6,7 @@ import '../../models/models.dart';
 import '../../services/export_service.dart';
 import '../../services/scheduler.dart';
 import '../../state/app_state.dart';
+import '../../widgets/avatar_picker.dart';
 import '../../widgets/common_widgets.dart';
 
 class RoomDetailScreen extends StatefulWidget {
@@ -55,6 +56,137 @@ class _RoomDetailScreenState extends State<RoomDetailScreen>
     ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(msg)));
   }
 
+  void _editRoomDialog(BuildContext context, Room room) {
+    final state = context.read<AppState>();
+    final nameCtrl = TextEditingController(text: room.name);
+    final hospCtrl = TextEditingController(text: room.hospitalName);
+    final noteCtrl = TextEditingController(text: room.note);
+    var cat = state.departments.contains(room.category)
+        ? room.category
+        : state.departments.first;
+    var kind = room.shiftKind;
+    var avatarId = room.avatarId;
+
+    showDialog(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setDlg) => AlertDialog(
+          title: const Text('Otağı redaktə et'),
+          content: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                TextField(
+                  controller: nameCtrl,
+                  decoration: const InputDecoration(labelText: 'Otaq adı'),
+                ),
+                const SizedBox(height: 10),
+                TextField(
+                  controller: hospCtrl,
+                  decoration: const InputDecoration(labelText: 'Xəstəxana'),
+                ),
+                const SizedBox(height: 10),
+                DropdownButtonFormField<String>(
+                  initialValue: cat,
+                  decoration: const InputDecoration(labelText: 'Şöbə'),
+                  items: state.departments
+                      .map((d) => DropdownMenuItem(value: d, child: Text(d)))
+                      .toList(),
+                  onChanged: (v) {
+                    if (v != null) setDlg(() => cat = v);
+                  },
+                ),
+                const SizedBox(height: 10),
+                DropdownButtonFormField<ShiftKind>(
+                  initialValue: kind,
+                  decoration: const InputDecoration(labelText: 'Növbə növü'),
+                  items: ShiftKind.values
+                      .map((k) =>
+                          DropdownMenuItem(value: k, child: Text(k.label)))
+                      .toList(),
+                  onChanged: (v) {
+                    if (v != null) setDlg(() => kind = v);
+                  },
+                ),
+                const SizedBox(height: 10),
+                TextField(
+                  controller: noteCtrl,
+                  decoration: const InputDecoration(labelText: 'Qeyd'),
+                ),
+                const SizedBox(height: 10),
+                OutlinedButton.icon(
+                  onPressed: () async {
+                    final picked = await showMedicalAvatarPicker(
+                      context,
+                      selectedAvatarId: avatarId,
+                      forProfile: false,
+                    );
+                    if (picked != null) setDlg(() => avatarId = picked.id);
+                  },
+                  icon: const Icon(Icons.photo_library_outlined),
+                  label: const Text('Otaq avatarını dəyiş'),
+                ),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx),
+              child: Text(state.tr('cancel')),
+            ),
+            ElevatedButton(
+              onPressed: () {
+                state.updateRoomDetails(
+                  roomId: room.id,
+                  name: nameCtrl.text,
+                  hospitalName: hospCtrl.text,
+                  category: cat,
+                  note: noteCtrl.text,
+                  shiftKind: kind,
+                  avatarId: avatarId,
+                );
+                Navigator.pop(ctx);
+                _toast('Otaq məlumatları yeniləndi.');
+              },
+              style: ElevatedButton.styleFrom(minimumSize: const Size(110, 42)),
+              child: Text(state.tr('save')),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Future<void> _confirmDeleteRoom(BuildContext context, Room room) async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Otağı sil'),
+        content: Text(
+          '"${room.name}" otağını və bütün elan/cədvəl məlumatlarını silmək istəyirsiniz?',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Ləğv et'),
+          ),
+          ElevatedButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            style: ElevatedButton.styleFrom(
+              backgroundColor: AppColors.red,
+              minimumSize: const Size(90, 42),
+            ),
+            child: const Text('Sil'),
+          ),
+        ],
+      ),
+    );
+    if (ok == true && context.mounted) {
+      context.read<AppState>().deleteRoom(room.id);
+      Navigator.of(context).pop();
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final state = context.watch<AppState>();
@@ -67,8 +199,14 @@ class _RoomDetailScreenState extends State<RoomDetailScreen>
       );
     }
 
-    final isOwnerOrMod = room.isOwnerOrModerator(user.id);
-    final isOwner = room.ownerId == user.id;
+    final isOwner = room.ownerId == user.id || state.isCurrentAdmin;
+    final canEditRoom = isOwner || state.canManageRooms;
+    final canManageAnn =
+        room.isOwnerOrModerator(user.id) || state.canManageAnnouncements;
+    final canManageSched =
+        room.isOwnerOrModerator(user.id) || state.canManageSchedules;
+    final canManageMem =
+        room.isOwnerOrModerator(user.id) || state.canManageMembers;
 
     return Scaffold(
       appBar: AppBar(
@@ -85,14 +223,30 @@ class _RoomDetailScreenState extends State<RoomDetailScreen>
             ),
           ],
         ),
+        actions: [
+          if (canEditRoom)
+            PopupMenuButton<String>(
+              onSelected: (v) {
+                if (v == 'edit') _editRoomDialog(context, room);
+                if (v == 'delete') _confirmDeleteRoom(context, room);
+              },
+              itemBuilder: (_) => const [
+                PopupMenuItem(value: 'edit', child: Text('Otağı redaktə et')),
+                PopupMenuItem(
+                  value: 'delete',
+                  child: Text('Otağı sil', style: TextStyle(color: AppColors.red)),
+                ),
+              ],
+            ),
+        ],
         bottom: TabBar(
           controller: _tabs,
           labelColor: AppColors.primaryBlue,
           indicatorColor: AppColors.primaryBlue,
-          tabs: const [
-            Tab(text: 'Elanlar'),
-            Tab(text: 'Cədvəl & Bölgü'),
-            Tab(text: 'İştirakçılar'),
+          tabs: [
+            Tab(text: state.tr('announcements')),
+            Tab(text: state.tr('schedule_tab')),
+            Tab(text: state.tr('members_tab')),
           ],
         ),
       ),
@@ -127,23 +281,25 @@ class _RoomDetailScreenState extends State<RoomDetailScreen>
               children: [
                 _AnnouncementsTab(
                   room: room,
-                  canManage: isOwnerOrMod,
+                  canManage: canManageAnn,
                   year: _year,
                   month: _month,
+                  onJumpToSchedule: () => _tabs.animateTo(1),
+                  onToast: _toast,
                 ),
                 _ScheduleTab(
                   room: room,
                   year: _year,
                   month: _month,
                   onShiftMonth: _shiftMonth,
-                  canManage: isOwnerOrMod,
+                  canManage: canManageSched,
                   isInvisibleAdmin: widget.isInvisibleAdmin,
                   onToast: _toast,
                 ),
                 _MembersTab(
                   room: room,
                   isOwner: isOwner,
-                  canManage: isOwnerOrMod,
+                  canManage: canManageMem,
                   onToast: _toast,
                 ),
               ],
@@ -156,7 +312,7 @@ class _RoomDetailScreenState extends State<RoomDetailScreen>
 }
 
 // ============================================================================
-// TAB 1: ELANLAR + RƏYLƏR + YENİ AYIN NÖVBƏ ELANI
+// TAB 1: ELANLAR + YENİ AY NÖVBƏ ELANI FORMASI ("Elanı yerləşdir")
 // ============================================================================
 
 class _AnnouncementsTab extends StatelessWidget {
@@ -164,39 +320,28 @@ class _AnnouncementsTab extends StatelessWidget {
   final bool canManage;
   final int year;
   final int month;
+  final VoidCallback onJumpToSchedule;
+  final ValueChanged<String> onToast;
 
   const _AnnouncementsTab({
     required this.room,
     required this.canManage,
     required this.year,
     required this.month,
+    required this.onJumpToSchedule,
+    required this.onToast,
   });
 
-  void _showNewAnnouncementDialog(
+  void _showTextAnnouncementDialog(
     BuildContext context, {
-    bool isMonthly = false,
     Announcement? editing,
   }) {
-    final titleCtrl = TextEditingController(
-      text: editing?.title ??
-          (isMonthly ? '${AzDates.monthYear(year, month)} növbə cədvəli elanı' : ''),
-    );
-    final bodyCtrl = TextEditingController(
-      text: editing?.body ??
-          (isMonthly
-              ? 'Zəhmət olmasa ${AzDates.monthYear(year, month)} üçün "Çıxa bilirəm" / "Çıxa bilmirəm" seçimlərinizi və maksimal növbə limitinizi qeyd edin.'
-              : ''),
-    );
+    final titleCtrl = TextEditingController(text: editing?.title ?? '');
+    final bodyCtrl = TextEditingController(text: editing?.body ?? '');
     showDialog(
       context: context,
       builder: (ctx) => AlertDialog(
-        title: Text(
-          editing != null
-              ? 'Elanı redaktə et'
-              : isMonthly
-                  ? 'Yeni ayın növbə elanı'
-                  : 'Yeni mətn elanı',
-        ),
+        title: Text(editing != null ? 'Elanı redaktə et' : 'Yeni mətn elanı'),
         content: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
@@ -232,17 +377,190 @@ class _AnnouncementsTab extends StatelessWidget {
                   roomId: room.id,
                   title: titleCtrl.text,
                   body: bodyCtrl.text,
-                  isMonthlySchedule: isMonthly,
-                  targetYear: isMonthly ? year : null,
-                  targetMonth: isMonthly ? month : null,
                 );
               }
               Navigator.pop(ctx);
             },
-            style: ElevatedButton.styleFrom(minimumSize: const Size(110, 42)),
-            child: Text(editing != null ? 'Yadda saxla' : 'Dərc et'),
+            style: ElevatedButton.styleFrom(minimumSize: const Size(120, 42)),
+            child: Text(editing != null ? 'Yadda saxla' : 'Elanı yerləşdir'),
           ),
         ],
+      ),
+    );
+  }
+
+  /// Section 3 Exact Form:
+  /// - Weekends (Sat/Sun) automatically detected by app
+  /// - Special days marked manually by owner
+  /// - Rest interval selected
+  /// - NO "Növbə başına nəfər" field!
+  /// - Submit button labeled "Elanı yerləşdir"
+  void _showNewShiftAnnouncementSheet(BuildContext context) {
+    final state = context.read<AppState>();
+    final cfg = state.scheduleConfigFor(room.id, year, month);
+    final daysCount = AzDates.daysInMonth(year, month);
+    final selectedSpecial = Set<int>.from(cfg.specialDays);
+    var restDays = cfg.minRestDays;
+    final noteCtrl = TextEditingController(
+      text:
+          'Zəhmət olmasa ${AzDates.monthYear(year, month)} ayı üçün uyğun olduğunuz günləri və ümumi növbə sayınızı qeyd edin.',
+    );
+
+    showModalBottomSheet(
+      context: context,
+      isScrollControlled: true,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setSheet) => SafeArea(
+          child: Padding(
+            padding: EdgeInsets.fromLTRB(
+              18,
+              18,
+              18,
+              MediaQuery.of(ctx).viewInsets.bottom + 20,
+            ),
+            child: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Text(
+                    'Yeni ay elanı — ${AzDates.monthYear(year, month)}',
+                    style: const TextStyle(
+                      fontSize: 18,
+                      fontWeight: FontWeight.w800,
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  Container(
+                    padding: const EdgeInsets.all(10),
+                    decoration: BoxDecoration(
+                      color: AppColors.amberSoft,
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                    child: const Row(
+                      children: [
+                        Icon(Icons.auto_awesome_rounded,
+                            color: AppColors.amberCard, size: 18),
+                        SizedBox(width: 8),
+                        Expanded(
+                          child: Text(
+                            'Şənbə və bazar günləri proqram tərəfindən avtomatik qeyd edilib doldurulur (sarı çərçivə).',
+                            style: TextStyle(
+                              fontSize: 12,
+                              color: AppColors.amberCard,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  const Text(
+                    'Xüsusi günlər (bayram / qeyri-adi günlər varsa işarələyin):',
+                    style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700),
+                  ),
+                  const SizedBox(height: 8),
+                  Wrap(
+                    spacing: 6,
+                    runSpacing: 6,
+                    children: List.generate(daysCount, (idx) {
+                      final d = idx + 1;
+                      final isWk = AzDates.isWeekend(year, month, d);
+                      final isSpec = selectedSpecial.contains(d);
+                      return InkWell(
+                        borderRadius: BorderRadius.circular(8),
+                        onTap: () => setSheet(() {
+                          isSpec
+                              ? selectedSpecial.remove(d)
+                              : selectedSpecial.add(d);
+                        }),
+                        child: Container(
+                          width: 38,
+                          height: 34,
+                          alignment: Alignment.center,
+                          decoration: BoxDecoration(
+                            color: isSpec
+                                ? AppColors.purple
+                                : context.cardBg,
+                            borderRadius: BorderRadius.circular(8),
+                            border: Border.all(
+                              color: isWk
+                                  ? AppColors.amber
+                                  : context.softBorder,
+                              width: isWk ? 1.8 : 1,
+                            ),
+                          ),
+                          child: Text(
+                            '$d',
+                            style: TextStyle(
+                              fontSize: 12.5,
+                              fontWeight: FontWeight.w700,
+                              color: isSpec ? Colors.white : context.primaryText,
+                            ),
+                          ),
+                        ),
+                      );
+                    }),
+                  ),
+                  const SizedBox(height: 14),
+                  DropdownButtonFormField<int>(
+                    initialValue: restDays,
+                    decoration: const InputDecoration(
+                      labelText: 'Minimum istirahət intervalı',
+                    ),
+                    items: const [
+                      DropdownMenuItem(value: 0, child: Text('İstirahət məhdudiyyəti yoxdur')),
+                      DropdownMenuItem(value: 1, child: Text('Minimum 1 gün istirahət')),
+                      DropdownMenuItem(value: 2, child: Text('Minimum 2 gün istirahət')),
+                      DropdownMenuItem(value: 3, child: Text('Minimum 3 gün istirahət')),
+                    ],
+                    onChanged: (v) {
+                      if (v != null) setSheet(() => restDays = v);
+                    },
+                  ),
+                  const SizedBox(height: 10),
+                  TextField(
+                    controller: noteCtrl,
+                    maxLines: 2,
+                    decoration: const InputDecoration(labelText: 'Elan qeydi'),
+                  ),
+                  const SizedBox(height: 16),
+                  ElevatedButton(
+                    onPressed: () {
+                      final sortedSpec = selectedSpecial.toList()..sort();
+                      state.updateScheduleConfig(
+                        cfg.copyWith(
+                          noSpecialDays: sortedSpec.isEmpty,
+                          specialDays: sortedSpec,
+                          minRestDays: restDays,
+                        ),
+                      );
+                      state.createAnnouncement(
+                        roomId: room.id,
+                        title: '${AzDates.monthYear(year, month)} növbə cədvəli elanı',
+                        body: noteCtrl.text,
+                        isMonthlySchedule: true,
+                        targetYear: year,
+                        targetMonth: month,
+                      );
+                      Navigator.pop(ctx);
+                      onToast('Növbə elanı yerləşdirildi və iştirakçılara göndərildi!');
+                    },
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: AppColors.teal,
+                      minimumSize: const Size(double.infinity, 50),
+                    ),
+                    child: const Text(
+                      'Elanı yerləşdir',
+                      style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
       ),
     );
   }
@@ -260,9 +578,9 @@ class _AnnouncementsTab extends StatelessWidget {
             children: [
               Expanded(
                 child: ElevatedButton.icon(
-                  onPressed: () => _showNewAnnouncementDialog(context),
+                  onPressed: () => _showTextAnnouncementDialog(context),
                   icon: const Icon(Icons.campaign_outlined, size: 18),
-                  label: const Text('Yeni elan', style: TextStyle(fontSize: 13)),
+                  label: const Text('Mətn elanı', style: TextStyle(fontSize: 13)),
                   style: ElevatedButton.styleFrom(
                     backgroundColor: AppColors.primaryBlue,
                     minimumSize: const Size(0, 44),
@@ -272,8 +590,7 @@ class _AnnouncementsTab extends StatelessWidget {
               const SizedBox(width: 10),
               Expanded(
                 child: ElevatedButton.icon(
-                  onPressed: () =>
-                      _showNewAnnouncementDialog(context, isMonthly: true),
+                  onPressed: () => _showNewShiftAnnouncementSheet(context),
                   icon: const Icon(Icons.calendar_today_rounded, size: 16),
                   label: const Text('Yeni ay elanı', style: TextStyle(fontSize: 13)),
                   style: ElevatedButton.styleFrom(
@@ -304,7 +621,8 @@ class _AnnouncementsTab extends StatelessWidget {
                 announcement: ann,
                 canManage: canManage,
                 onEdit: () =>
-                    _showNewAnnouncementDialog(context, editing: ann),
+                    _showTextAnnouncementDialog(context, editing: ann),
+                onVoteTap: onJumpToSchedule,
               ),
             ),
           ),
@@ -317,11 +635,13 @@ class _AnnouncementCard extends StatefulWidget {
   final Announcement announcement;
   final bool canManage;
   final VoidCallback onEdit;
+  final VoidCallback onVoteTap;
 
   const _AnnouncementCard({
     required this.announcement,
     required this.canManage,
     required this.onEdit,
+    required this.onVoteTap,
   });
 
   @override
@@ -360,7 +680,11 @@ class _AnnouncementCardState extends State<_AnnouncementCard> {
         children: [
           Row(
             children: [
-              AvatarBadge(initials: author?.initials ?? 'İ', size: 32),
+              AvatarBadge(
+                initials: author?.initials ?? 'İ',
+                size: 34,
+                avatar: state.avatarById(author?.avatarId),
+              ),
               const SizedBox(width: 10),
               Expanded(
                 child: Column(
@@ -390,13 +714,9 @@ class _AnnouncementCardState extends State<_AnnouncementCard> {
               if (widget.canManage)
                 PopupMenuButton<String>(
                   onSelected: (v) {
-                    if (v == 'pin') {
-                      state.togglePinAnnouncement(ann.id);
-                    } else if (v == 'edit') {
-                      widget.onEdit();
-                    } else if (v == 'delete') {
-                      state.deleteAnnouncement(ann.id);
-                    }
+                    if (v == 'pin') state.togglePinAnnouncement(ann.id);
+                    if (v == 'edit') widget.onEdit();
+                    if (v == 'delete') state.deleteAnnouncement(ann.id);
                   },
                   itemBuilder: (_) => [
                     PopupMenuItem(
@@ -438,6 +758,18 @@ class _AnnouncementCardState extends State<_AnnouncementCard> {
               color: context.mutedText,
             ),
           ),
+          if (ann.isMonthlySchedule) ...[
+            const SizedBox(height: 10),
+            ElevatedButton.icon(
+              onPressed: widget.onVoteTap,
+              icon: const Icon(Icons.how_to_vote_rounded, size: 17),
+              label: const Text('Səs ver / Uyğunluğu qeyd et'),
+              style: ElevatedButton.styleFrom(
+                backgroundColor: AppColors.teal,
+                minimumSize: const Size(double.infinity, 40),
+              ),
+            ),
+          ],
           const SizedBox(height: 10),
           InkWell(
             onTap: () => setState(() => _showComments = !_showComments),
@@ -448,7 +780,7 @@ class _AnnouncementCardState extends State<_AnnouncementCard> {
                 const SizedBox(width: 6),
                 Text(
                   '${ann.comments.length} rəy',
-                  style: TextStyle(
+                  style: const TextStyle(
                     fontSize: 12.5,
                     fontWeight: FontWeight.w600,
                     color: AppColors.primaryBlue,
@@ -474,7 +806,11 @@ class _AnnouncementCardState extends State<_AnnouncementCard> {
                 child: Row(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    AvatarBadge(initials: cu?.initials ?? 'İ', size: 24),
+                    AvatarBadge(
+                      initials: cu?.initials ?? 'İ',
+                      size: 26,
+                      avatar: state.avatarById(cu?.avatarId),
+                    ),
                     const SizedBox(width: 8),
                     Expanded(
                       child: Container(
@@ -544,7 +880,7 @@ class _AnnouncementCardState extends State<_AnnouncementCard> {
 }
 
 // ============================================================================
-// TAB 2: UYĞUNLUQ, XÜSUSİ GÜNLƏR, AVTOMATİK BÖLGÜ, MANUAL DÜZƏLİŞ, EKSPORT
+// TAB 2: UYĞUNLUQ, ÜMUMİ SEÇİMLƏR, BÖLGÜ, MANUAL OVERRIDE, 5-METRİKLİ STATİSTİKA
 // ============================================================================
 
 class _ScheduleTab extends StatelessWidget {
@@ -600,61 +936,167 @@ class _ScheduleTab extends StatelessWidget {
     }
   }
 
-  void _manualEditDialog(BuildContext context, ShiftAssignment a) {
+  void _manualEditSheet(
+    BuildContext context,
+    ShiftAssignment a,
+    List<ShiftAssignment> monthAssignments,
+  ) {
     final state = context.read<AppState>();
     showModalBottomSheet(
       context: context,
-      builder: (ctx) => Padding(
-        padding: const EdgeInsets.all(18),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(
-              '${AzDates.fullNumeric(a.date)} — İştirakçı seç',
-              style: const TextStyle(fontSize: 16.5, fontWeight: FontWeight.w700),
-            ),
-            const SizedBox(height: 12),
-            ListTile(
-              leading: const Icon(Icons.remove_circle_outline, color: AppColors.red),
-              title: const Text('Boş saxla'),
-              onTap: () {
-                state.manuallyAssignShift(a.id, null);
-                Navigator.pop(ctx);
-              },
-            ),
-            const Divider(height: 1),
-            Flexible(
-              child: ListView(
-                shrinkWrap: true,
-                children: room.memberIds.map((uid) {
-                  final u = state.userById(uid);
-                  final selected = a.userId == uid;
-                  return ListTile(
-                    leading: AvatarBadge(initials: u?.initials ?? 'İ', size: 32),
-                    title: Text(u?.fullName ?? uid),
-                    subtitle: Text(u?.specialty ?? ''),
-                    trailing: selected
-                        ? const Icon(Icons.check_circle_rounded,
-                            color: AppColors.green)
-                        : null,
-                    onTap: () {
-                      state.manuallyAssignShift(a.id, uid);
-                      Navigator.pop(ctx);
-                    },
-                  );
-                }).toList(),
+      isScrollControlled: true,
+      builder: (ctx) => SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(18, 18, 18, 22),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                '${AzDates.fullNumeric(a.date)} — Əl ilə idarəetmə',
+                style:
+                    const TextStyle(fontSize: 16.5, fontWeight: FontWeight.w800),
               ),
-            ),
-          ],
+              const SizedBox(height: 10),
+              Row(
+                children: [
+                  Expanded(
+                    child: OutlinedButton.icon(
+                      onPressed: () {
+                        state.toggleSpecialDayOnAssignment(a.id);
+                        Navigator.pop(ctx);
+                        onToast(a.isSpecialDay
+                            ? 'Xüsusi gün statusu çıxarıldı.'
+                            : 'Bu gün xüsusi gün kimi işarələndi.');
+                      },
+                      icon: const Icon(Icons.star_outline_rounded, size: 17),
+                      label: Text(
+                        a.isSpecialDay ? 'Xüsusi günü sil' : 'Xüsusi gün et',
+                        style: const TextStyle(fontSize: 12),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: OutlinedButton.icon(
+                      onPressed: () {
+                        Navigator.pop(ctx);
+                        _pickSwapTargetSheet(context, a, monthAssignments);
+                      },
+                      icon: const Icon(Icons.swap_horiz_rounded, size: 17),
+                      label: const Text('Tarix dəyiş',
+                          style: TextStyle(fontSize: 12)),
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 8),
+              ListTile(
+                leading: const Icon(Icons.remove_circle_outline,
+                    color: AppColors.red),
+                title: const Text('Bu tarixdən çıxar / boş saxla'),
+                onTap: () {
+                  state.manuallyAssignShift(a.id, null);
+                  Navigator.pop(ctx);
+                  onToast('Növbə ləğv edildi və aidiyyəti şəxsə bildiriş getdi.');
+                },
+              ),
+              const Divider(height: 1),
+              const Padding(
+                padding: EdgeInsets.symmetric(vertical: 6),
+                child: Text(
+                  'İstənilən iştirakçını əlavə et (səs verməsə belə):',
+                  style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
+                ),
+              ),
+              Flexible(
+                child: ListView(
+                  shrinkWrap: true,
+                  children: room.memberIds.map((uid) {
+                    final u = state.userById(uid);
+                    final selected = a.userId == uid;
+                    return ListTile(
+                      leading: AvatarBadge(
+                        initials: u?.initials ?? 'İ',
+                        size: 32,
+                        avatar: state.avatarById(u?.avatarId),
+                      ),
+                      title: Text(u?.fullName ?? uid),
+                      subtitle: Text(u?.specialty ?? ''),
+                      trailing: selected
+                          ? const Icon(Icons.check_circle_rounded,
+                              color: AppColors.green)
+                          : null,
+                      onTap: () {
+                        state.manuallyAssignShift(a.id, uid);
+                        Navigator.pop(ctx);
+                        onToast('Dəyişiklik yadda saxlanıldı və bildiriş göndərildi.');
+                      },
+                    );
+                  }).toList(),
+                ),
+              ),
+            ],
+          ),
         ),
       ),
     );
   }
 
-  void _swapDialog(BuildContext context, ShiftAssignment a) {
+  void _pickSwapTargetSheet(
+    BuildContext context,
+    ShiftAssignment source,
+    List<ShiftAssignment> monthAssignments,
+  ) {
     final state = context.read<AppState>();
-    final others = room.memberIds.where((id) => id != state.currentUserId).toList();
+    final others =
+        monthAssignments.where((x) => x.id != source.id).toList();
+    showModalBottomSheet(
+      context: context,
+      builder: (ctx) => SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.all(18),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                '${AzDates.fullNumeric(source.date)} növbəsini hansı tarixlə dəyişək?',
+                style:
+                    const TextStyle(fontSize: 15.5, fontWeight: FontWeight.w700),
+              ),
+              const SizedBox(height: 10),
+              Flexible(
+                child: ListView(
+                  shrinkWrap: true,
+                  children: others.map((target) {
+                    final u = target.userId != null
+                        ? state.userById(target.userId!)?.fullName ?? ''
+                        : 'Boş gün';
+                    return ListTile(
+                      leading: const Icon(Icons.swap_horiz_rounded),
+                      title: Text(AzDates.fullNumeric(target.date)),
+                      subtitle: Text(u),
+                      onTap: () {
+                        state.swapTwoAssignments(source.id, target.id);
+                        Navigator.pop(ctx);
+                        onToast('Növbələrin yeri dəyişdirildi və bildirişlər göndərildi!');
+                      },
+                    );
+                  }).toList(),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  void _swapRequestDialog(BuildContext context, ShiftAssignment a) {
+    final state = context.read<AppState>();
+    final others =
+        room.memberIds.where((id) => id != state.currentUserId).toList();
     String? targetId = others.isNotEmpty ? others.first : null;
     final noteCtrl = TextEditingController();
     showDialog(
@@ -669,7 +1111,8 @@ class _ScheduleTab extends StatelessWidget {
               const SizedBox(height: 10),
               DropdownButtonFormField<String>(
                 initialValue: targetId,
-                decoration: const InputDecoration(labelText: 'Əvəzləyəcək əməkdaş'),
+                decoration:
+                    const InputDecoration(labelText: 'Əvəzləyəcək əməkdaş'),
                 items: others
                     .map((uid) => DropdownMenuItem(
                           value: uid,
@@ -717,7 +1160,20 @@ class _ScheduleTab extends StatelessWidget {
     final myAvail = state.availabilityFor(room.id, uid, year, month);
     final config = state.scheduleConfigFor(room.id, year, month);
     final assignments = state.assignmentsForRoomMonth(room.id, year, month);
-    final stats = FairScheduler.computeStats(room.memberIds, assignments);
+    final histSpec = state.historicalSpecialDaysForRoom(room.id, year, month);
+    final stats = FairScheduler.computeStats(
+      room.memberIds,
+      assignments,
+      historicalSpecial: histSpec,
+    );
+
+    final respondedIds = room.memberIds
+        .where((mid) => state.hasRespondedAvailability(room.id, mid, year, month))
+        .toList();
+    final pendingIds = room.memberIds
+        .where((mid) => !respondedIds.contains(mid))
+        .toList();
+
     final pendingSwaps = state.allSwaps
         .where((s) => s.roomId == room.id && s.status == SwapStatus.pending)
         .toList();
@@ -725,7 +1181,7 @@ class _ScheduleTab extends StatelessWidget {
     return ListView(
       padding: const EdgeInsets.fromLTRB(16, 12, 16, 30),
       children: [
-        // Month switcher (supports past months history!)
+        // Month switcher
         Container(
           padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
           decoration: BoxDecoration(
@@ -772,7 +1228,7 @@ class _ScheduleTab extends StatelessWidget {
         ),
         const SizedBox(height: 14),
 
-        // Member Availability Selection Card (hidden for invisible admin inspection)
+        // Personal Availability Voting
         if (!isInvisibleAdmin) ...[
           Container(
             padding: const EdgeInsets.all(14),
@@ -794,14 +1250,14 @@ class _ScheduleTab extends StatelessWidget {
                 ),
                 const SizedBox(height: 4),
                 Text(
-                  'Günə toxunaraq "Çıxa bilirəm" (yaşıl) / "Çıxa bilmirəm" (qırmızı) seçin.',
+                  'Günə toxunaraq "Çıxa bilirəm" (yaşıl) / "Çıxa bilmirəm" (qırmızı) seçin. Şənbə-bazar sarı çərçivəlidir.',
                   style: TextStyle(fontSize: 12, color: context.mutedText),
                 ),
                 const SizedBox(height: 10),
                 Row(
                   children: [
                     Text(
-                      'Maks. növbə limiti:',
+                      'Ümumi növbə sayım:',
                       style: TextStyle(
                         fontSize: 13,
                         fontWeight: FontWeight.w600,
@@ -850,6 +1306,7 @@ class _ScheduleTab extends StatelessWidget {
                     final day = idx + 1;
                     final status = myAvail.dayStatuses[day];
                     final isWk = AzDates.isWeekend(year, month, day);
+                    final isSpec = config.specialDays.contains(day);
                     Color bg;
                     Color fg;
                     if (status == true) {
@@ -867,14 +1324,13 @@ class _ScheduleTab extends StatelessWidget {
                     return InkWell(
                       borderRadius: BorderRadius.circular(10),
                       onTap: () {
-                        final nextVal = status == true ? false : true;
                         state.setDayAvailability(
                           roomId: room.id,
                           userId: uid,
                           year: year,
                           month: month,
                           day: day,
-                          canWork: nextVal,
+                          canWork: status != true,
                         );
                       },
                       child: Container(
@@ -884,10 +1340,12 @@ class _ScheduleTab extends StatelessWidget {
                           color: bg,
                           borderRadius: BorderRadius.circular(10),
                           border: Border.all(
-                            color: isWk
-                                ? AppColors.amber.withValues(alpha: 0.7)
-                                : Colors.transparent,
-                            width: 1.2,
+                            color: isSpec
+                                ? AppColors.purple
+                                : isWk
+                                    ? AppColors.amber
+                                    : Colors.transparent,
+                            width: (isSpec || isWk) ? 1.6 : 0,
                           ),
                         ),
                         alignment: Alignment.center,
@@ -909,7 +1367,104 @@ class _ScheduleTab extends StatelessWidget {
           const SizedBox(height: 14),
         ],
 
-        // Owner Scheduler Control Panel
+        // Shared Voting Overview ("Ümumi seçimlər") + Who voted / hasn't voted
+        Container(
+          padding: const EdgeInsets.all(14),
+          decoration: BoxDecoration(
+            color: context.cardBg,
+            borderRadius: BorderRadius.circular(16),
+            border: Border.all(color: context.softBorder),
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      state.tr('all_votes_view'),
+                      style: TextStyle(
+                        fontSize: 15,
+                        fontWeight: FontWeight.w700,
+                        color: context.primaryText,
+                      ),
+                    ),
+                  ),
+                  StatusPill(
+                    text: 'Səs verib: ${respondedIds.length}/${room.memberIds.length}',
+                    bgColor: AppColors.greenSoft,
+                    textColor: AppColors.green,
+                  ),
+                ],
+              ),
+              const SizedBox(height: 8),
+              ...room.memberIds.map((mid) {
+                final u = state.userById(mid);
+                final voted = respondedIds.contains(mid);
+                final av = state.availabilityFor(room.id, mid, year, month);
+                final yesCount =
+                    av.dayStatuses.values.where((v) => v == true).length;
+                final noCount =
+                    av.dayStatuses.values.where((v) => v == false).length;
+                return Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 4),
+                  child: Row(
+                    children: [
+                      AvatarBadge(
+                        initials: u?.initials ?? 'İ',
+                        size: 28,
+                        avatar: state.avatarById(u?.avatarId),
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Text(
+                          u?.fullName ?? mid,
+                          style: const TextStyle(
+                            fontSize: 13,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                      ),
+                      if (voted)
+                        Text(
+                          'Bəli: $yesCount • Xeyr: $noCount • Lim: ${av.maxShifts}',
+                          style: const TextStyle(
+                            fontSize: 11.5,
+                            color: AppColors.green,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        )
+                      else
+                        const StatusPill(
+                          text: 'Cavab verməyib',
+                          bgColor: AppColors.redSoft,
+                          textColor: AppColors.red,
+                        ),
+                    ],
+                  ),
+                );
+              }),
+              if (canManage && pendingIds.isNotEmpty) ...[
+                const SizedBox(height: 10),
+                OutlinedButton.icon(
+                  onPressed: () {
+                    final cnt = state.remindNonRespondingMembers(
+                        room.id, year, month);
+                    onToast('$cnt cavab verməyən iştirakçıya xatırlatma göndərildi.');
+                  },
+                  icon: const Icon(Icons.notifications_active_outlined, size: 17),
+                  label: Text(state.tr('remind_non_responders')),
+                  style: OutlinedButton.styleFrom(
+                    minimumSize: const Size(double.infinity, 40),
+                  ),
+                ),
+              ],
+            ],
+          ),
+        ),
+        const SizedBox(height: 14),
+
+        // Owner Scheduler Control Panel (NO "Növbə başına nəfər"!)
         if (canManage) ...[
           Container(
             padding: const EdgeInsets.all(14),
@@ -929,6 +1484,12 @@ class _ScheduleTab extends StatelessWidget {
                     color: context.primaryText,
                   ),
                 ),
+                const SizedBox(height: 4),
+                Text(
+                  'Şənbə-bazar avtomatik doldurulur. Prioritet: 1) cari ay xüsusi günlər → 2) tarixi xüsusi günlər → 3) ümumi balans.',
+                  style: TextStyle(fontSize: 11.5, color: context.mutedText),
+                ),
+                const SizedBox(height: 8),
                 SwitchListTile(
                   contentPadding: EdgeInsets.zero,
                   title: const Text('Xüsusi günlər yoxdur',
@@ -939,11 +1500,6 @@ class _ScheduleTab extends StatelessWidget {
                   ),
                 ),
                 if (!config.noSpecialDays) ...[
-                  Text(
-                    'Bayram / xüsusi günləri seçin:',
-                    style: TextStyle(fontSize: 12, color: context.mutedText),
-                  ),
-                  const SizedBox(height: 6),
                   Wrap(
                     spacing: 5,
                     runSpacing: 5,
@@ -963,9 +1519,7 @@ class _ScheduleTab extends StatelessWidget {
                           height: 30,
                           alignment: Alignment.center,
                           decoration: BoxDecoration(
-                            color: active
-                                ? AppColors.purple
-                                : context.cardBg,
+                            color: active ? AppColors.purple : context.cardBg,
                             borderRadius: BorderRadius.circular(8),
                           ),
                           child: Text(
@@ -973,9 +1527,8 @@ class _ScheduleTab extends StatelessWidget {
                             style: TextStyle(
                               fontSize: 12,
                               fontWeight: FontWeight.w700,
-                              color: active
-                                  ? Colors.white
-                                  : context.primaryText,
+                              color:
+                                  active ? Colors.white : context.primaryText,
                             ),
                           ),
                         ),
@@ -984,70 +1537,30 @@ class _ScheduleTab extends StatelessWidget {
                   ),
                   const SizedBox(height: 10),
                 ],
-                Row(
-                  children: [
-                    Expanded(
-                      child: DropdownButtonFormField<int>(
-                        initialValue: config.staffPerShift,
-                        decoration: const InputDecoration(
-                          labelText: 'Növbə başına nəfər',
-                          contentPadding:
-                              EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-                        ),
-                        items: [1, 2, 3]
-                            .map((v) => DropdownMenuItem(value: v, child: Text('$v nəfər')))
-                            .toList(),
-                        onChanged: (v) {
-                          if (v != null) {
-                            state.updateScheduleConfig(
-                              config.copyWith(staffPerShift: v),
-                            );
-                          }
-                        },
-                      ),
-                    ),
-                    const SizedBox(width: 10),
-                    Expanded(
-                      child: DropdownButtonFormField<int>(
-                        initialValue: config.minRestDays,
-                        decoration: const InputDecoration(
-                          labelText: 'İstirahət intervalı',
-                          contentPadding:
-                              EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-                        ),
-                        items: [0, 1, 2]
-                            .map((v) => DropdownMenuItem(
-                                  value: v,
-                                  child: Text(v == 0 ? 'Yoxdur' : '$v gün'),
-                                ))
-                            .toList(),
-                        onChanged: (v) {
-                          if (v != null) {
-                            state.updateScheduleConfig(
-                              config.copyWith(minRestDays: v),
-                            );
-                          }
-                        },
-                      ),
-                    ),
-                  ],
+                DropdownButtonFormField<int>(
+                  initialValue: config.minRestDays,
+                  decoration: InputDecoration(
+                    labelText: state.tr('rest_interval'),
+                    contentPadding:
+                        const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                  ),
+                  items: [0, 1, 2, 3]
+                      .map((v) => DropdownMenuItem(
+                            value: v,
+                            child: Text(v == 0
+                                ? 'Məhdudiyyət yoxdur'
+                                : 'Minimum $v gün istirahət'),
+                          ))
+                      .toList(),
+                  onChanged: (v) {
+                    if (v != null) {
+                      state.updateScheduleConfig(
+                        config.copyWith(minRestDays: v),
+                      );
+                    }
+                  },
                 ),
                 const SizedBox(height: 10),
-                OutlinedButton.icon(
-                  onPressed: () {
-                    final cnt = state.remindNonRespondingMembers(
-                        room.id, year, month);
-                    onToast(cnt > 0
-                        ? '$cnt cavab verməyən iştirakçıya xatırlatma göndərildi.'
-                        : 'Bütün iştirakçılar artıq seçim edib.');
-                  },
-                  icon: const Icon(Icons.notifications_active_outlined, size: 17),
-                  label: const Text('Cavab verməyənlərə xatırlatma göndər'),
-                  style: OutlinedButton.styleFrom(
-                    minimumSize: const Size(double.infinity, 42),
-                  ),
-                ),
-                const SizedBox(height: 8),
                 Row(
                   children: [
                     Expanded(
@@ -1063,8 +1576,8 @@ class _ScheduleTab extends StatelessWidget {
                               : 'Cədvəl hazırlandı (${res.emptyDays.length} boş gün qaldı).');
                         },
                         icon: const Icon(Icons.auto_fix_high_rounded, size: 17),
-                        label: const Text('Avtomatik Böl',
-                            style: TextStyle(fontSize: 13)),
+                        label: Text(state.tr('auto_distribute'),
+                            style: const TextStyle(fontSize: 13)),
                         style: ElevatedButton.styleFrom(
                           backgroundColor: AppColors.primaryBlue,
                           minimumSize: const Size(0, 44),
@@ -1078,11 +1591,11 @@ class _ScheduleTab extends StatelessWidget {
                             ? null
                             : () {
                                 state.publishRoomSchedule(room.id, year, month);
-                                onToast('Cədvəl təsdiqləndi və bütün iştirakçılara dərc edildi!');
+                                onToast('Cədvəl təsdiqləndi və dərc edildi!');
                               },
                         icon: const Icon(Icons.check_circle_outline, size: 17),
-                        label: const Text('Təsdiqlə & Dərc',
-                            style: TextStyle(fontSize: 13)),
+                        label: Text(state.tr('publish_schedule'),
+                            style: const TextStyle(fontSize: 13)),
                         style: ElevatedButton.styleFrom(
                           backgroundColor: AppColors.green,
                           minimumSize: const Size(0, 44),
@@ -1097,7 +1610,7 @@ class _ScheduleTab extends StatelessWidget {
           const SizedBox(height: 14),
         ],
 
-        // Pending Swap Approvals for Owner
+        // Pending Swaps
         if (canManage && pendingSwaps.isNotEmpty) ...[
           Container(
             padding: const EdgeInsets.all(14),
@@ -1122,30 +1635,27 @@ class _ScheduleTab extends StatelessWidget {
                   final to = sw.toUserId != null
                       ? state.userById(sw.toUserId!)?.fullName ?? ''
                       : 'Hamı';
-                  return Padding(
-                    padding: const EdgeInsets.only(bottom: 6),
-                    child: Row(
-                      children: [
-                        Expanded(
-                          child: Text(
-                            '$from → $to (${sw.note.isEmpty ? 'qeydsiz' : sw.note})',
-                            style: const TextStyle(
-                                fontSize: 12.5, color: Colors.black87),
-                          ),
+                  return Row(
+                    children: [
+                      Expanded(
+                        child: Text(
+                          '$from → $to (${sw.note.isEmpty ? 'qeydsiz' : sw.note})',
+                          style: const TextStyle(
+                              fontSize: 12.5, color: Colors.black87),
                         ),
-                        IconButton(
-                          icon: const Icon(Icons.check_circle,
-                              color: AppColors.green),
-                          onPressed: () =>
-                              state.resolveSwapRequest(sw.id, approve: true),
-                        ),
-                        IconButton(
-                          icon: const Icon(Icons.cancel, color: AppColors.red),
-                          onPressed: () =>
-                              state.resolveSwapRequest(sw.id, approve: false),
-                        ),
-                      ],
-                    ),
+                      ),
+                      IconButton(
+                        icon: const Icon(Icons.check_circle,
+                            color: AppColors.green),
+                        onPressed: () =>
+                            state.resolveSwapRequest(sw.id, approve: true),
+                      ),
+                      IconButton(
+                        icon: const Icon(Icons.cancel, color: AppColors.red),
+                        onPressed: () =>
+                            state.resolveSwapRequest(sw.id, approve: false),
+                      ),
+                    ],
                   );
                 }),
               ],
@@ -1154,7 +1664,7 @@ class _ScheduleTab extends StatelessWidget {
           const SizedBox(height: 14),
         ],
 
-        // Generated / Published Schedule List
+        // Schedule list + export + delete
         Row(
           children: [
             Expanded(
@@ -1168,18 +1678,28 @@ class _ScheduleTab extends StatelessWidget {
               ),
             ),
             if (assignments.isNotEmpty) ...[
-              TextButton.icon(
+              IconButton(
+                tooltip: 'PDF ixrac',
+                icon: const Icon(Icons.picture_as_pdf_outlined, size: 20),
                 onPressed: () => _export(context,
                     asPdf: true, assignments: assignments, stats: stats),
-                icon: const Icon(Icons.picture_as_pdf_outlined, size: 16),
-                label: const Text('PDF', style: TextStyle(fontSize: 12)),
               ),
-              TextButton.icon(
+              IconButton(
+                tooltip: 'Excel (CSV) ixrac',
+                icon: const Icon(Icons.table_chart_outlined, size: 20),
                 onPressed: () => _export(context,
                     asPdf: false, assignments: assignments, stats: stats),
-                icon: const Icon(Icons.table_chart_outlined, size: 16),
-                label: const Text('Excel', style: TextStyle(fontSize: 12)),
               ),
+              if (canManage)
+                IconButton(
+                  tooltip: 'Cədvəli sil',
+                  icon: const Icon(Icons.delete_outline_rounded,
+                      size: 20, color: AppColors.red),
+                  onPressed: () {
+                    state.deleteScheduleForMonth(room.id, year, month);
+                    onToast('Bu ayın cədvəli silindi.');
+                  },
+                ),
             ],
           ],
         ),
@@ -1208,7 +1728,8 @@ class _ScheduleTab extends StatelessWidget {
               padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
               decoration: BoxDecoration(
                 color: a.isEmpty
-                    ? AppColors.redSoft.withValues(alpha: context.isDark ? 0.2 : 1)
+                    ? AppColors.redSoft
+                        .withValues(alpha: context.isDark ? 0.2 : 1)
                     : context.cardBg,
                 borderRadius: BorderRadius.circular(14),
                 border: Border.all(
@@ -1222,7 +1743,7 @@ class _ScheduleTab extends StatelessWidget {
               child: Row(
                 children: [
                   SizedBox(
-                    width: 58,
+                    width: 60,
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
@@ -1247,7 +1768,7 @@ class _ScheduleTab extends StatelessWidget {
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Text(
-                          assignedUser?.fullName ?? 'Boş növbə',
+                          assignedUser?.fullName ?? state.tr('empty_day'),
                           style: TextStyle(
                             fontWeight: FontWeight.w700,
                             fontSize: 13.5,
@@ -1258,10 +1779,17 @@ class _ScheduleTab extends StatelessWidget {
                         ),
                         Wrap(
                           spacing: 4,
+                          runSpacing: 2,
                           children: [
-                            if (a.isWeekend)
+                            if (a.isSaturday)
                               const StatusPill(
-                                text: 'Həftəsonu',
+                                text: 'Şənbə',
+                                bgColor: AppColors.amberSoft,
+                                textColor: AppColors.amberCard,
+                              ),
+                            if (a.isSunday)
+                              const StatusPill(
+                                text: 'Bazar',
                                 bgColor: AppColors.amberSoft,
                                 textColor: AppColors.amberCard,
                               ),
@@ -1297,7 +1825,7 @@ class _ScheduleTab extends StatelessWidget {
                           state.reportAbsence(a.id);
                           onToast('Otaq sahibinə və digər üzvlərə bildiriş göndərildi.');
                         } else if (v == 'swap') {
-                          _swapDialog(context, a);
+                          _swapRequestDialog(context, a);
                         }
                       },
                       itemBuilder: (_) => const [
@@ -1310,18 +1838,19 @@ class _ScheduleTab extends StatelessWidget {
                   if (canManage)
                     IconButton(
                       icon: const Icon(Icons.edit_outlined, size: 19),
-                      onPressed: () => _manualEditDialog(context, a),
+                      onPressed: () =>
+                          _manualEditSheet(context, a, assignments),
                     ),
                 ],
               ),
             );
           }),
 
-        // Fairness Statistics Card
+        // 5-Metric Detailed Statistics Card
         if (assignments.isNotEmpty) ...[
           const SizedBox(height: 16),
           Text(
-            'Ədalətlilik Statistikası',
+            state.tr('fairness_stats'),
             style: TextStyle(
               fontSize: 16,
               fontWeight: FontWeight.w700,
@@ -1339,29 +1868,53 @@ class _ScheduleTab extends StatelessWidget {
             child: Column(
               children: stats.map((st) {
                 final u = state.userById(st.userId);
-                return Padding(
-                  padding: const EdgeInsets.symmetric(vertical: 6),
-                  child: Row(
+                return Container(
+                  margin: const EdgeInsets.only(bottom: 8),
+                  padding: const EdgeInsets.all(10),
+                  decoration: BoxDecoration(
+                    color: context.isDark
+                        ? const Color(0xFF141D2E)
+                        : const Color(0xFFF6F8FC),
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      AvatarBadge(initials: u?.initials ?? 'İ', size: 30),
-                      const SizedBox(width: 10),
-                      Expanded(
-                        child: Text(
-                          u?.fullName ?? st.userId,
-                          style: TextStyle(
-                            fontSize: 13.5,
-                            fontWeight: FontWeight.w600,
-                            color: context.primaryText,
+                      Row(
+                        children: [
+                          AvatarBadge(
+                            initials: u?.initials ?? 'İ',
+                            size: 28,
+                            avatar: state.avatarById(u?.avatarId),
                           ),
-                        ),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: Text(
+                              u?.fullName ?? st.userId,
+                              style: const TextStyle(
+                                fontSize: 13.5,
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
+                          ),
+                          if (st.historicalSpecialDays > 0)
+                            StatusPill(
+                              text: 'Tarixi xüs: ${st.historicalSpecialDays}',
+                              bgColor: AppColors.purpleSoft,
+                              textColor: AppColors.purple,
+                            ),
+                        ],
                       ),
-                      Text(
-                        '${st.total} cəmi  •  ${st.weekend} h.s.  •  ${st.specialDays} xüs.',
-                        style: TextStyle(
-                          fontSize: 11.5,
-                          color: context.mutedText,
-                          fontWeight: FontWeight.w600,
-                        ),
+                      const SizedBox(height: 8),
+                      Row(
+                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                        children: [
+                          _miniStat('Toplam', st.total, AppColors.primaryBlue),
+                          _miniStat('İş günü', st.weekday, context.primaryText),
+                          _miniStat('Şənbə', st.saturday, AppColors.amberCard),
+                          _miniStat('Bazar', st.sunday, AppColors.amberCard),
+                          _miniStat('Xüsusi', st.specialDays, AppColors.purple),
+                        ],
                       ),
                     ],
                   ),
@@ -1373,10 +1926,29 @@ class _ScheduleTab extends StatelessWidget {
       ],
     );
   }
+
+  Widget _miniStat(String label, int val, Color color) {
+    return Column(
+      children: [
+        Text(
+          '$val',
+          style: TextStyle(
+            fontSize: 15,
+            fontWeight: FontWeight.w800,
+            color: color,
+          ),
+        ),
+        Text(
+          label,
+          style: const TextStyle(fontSize: 10.5, color: Colors.grey),
+        ),
+      ],
+    );
+  }
 }
 
 // ============================================================================
-// TAB 3: İŞTİRAKÇILAR & OTAQ SAHİBİNİN İDARƏETMƏ HÜQUQLARI
+// TAB 3: İŞTİRAKÇILAR & GİRİŞ SORĞULARININ TƏSDİQİ
 // ============================================================================
 
 class _MembersTab extends StatelessWidget {
@@ -1394,9 +1966,8 @@ class _MembersTab extends StatelessWidget {
 
   void _inviteSheet(BuildContext context) {
     final state = context.read<AppState>();
-    final candidates = state.allUsers
-        .where((u) => !room.memberIds.contains(u.id))
-        .toList();
+    final candidates =
+        state.allUsers.where((u) => !room.memberIds.contains(u.id)).toList();
 
     showModalBottomSheet(
       context: context,
@@ -1422,7 +1993,11 @@ class _MembersTab extends StatelessWidget {
                   shrinkWrap: true,
                   children: candidates.map((u) {
                     return ListTile(
-                      leading: AvatarBadge(initials: u.initials, size: 34),
+                      leading: AvatarBadge(
+                        initials: u.initials,
+                        size: 34,
+                        avatar: state.avatarById(u.avatarId),
+                      ),
                       title: Text(u.fullName),
                       subtitle: Text(u.specialty),
                       trailing: TextButton(
@@ -1506,6 +2081,8 @@ class _MembersTab extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final state = context.watch<AppState>();
+    final pendingJoinReqs = state.pendingJoinRequestsForRoom(room.id);
+
     return ListView(
       padding: const EdgeInsets.all(16),
       children: [
@@ -1516,7 +2093,8 @@ class _MembersTab extends StatelessWidget {
                 child: ElevatedButton.icon(
                   onPressed: () => _inviteSheet(context),
                   icon: const Icon(Icons.person_add_alt_1_rounded, size: 18),
-                  label: const Text('Dəvət göndər', style: TextStyle(fontSize: 13)),
+                  label: const Text('Dəvət göndər',
+                      style: TextStyle(fontSize: 13)),
                   style: ElevatedButton.styleFrom(
                     backgroundColor: AppColors.primaryBlue,
                     minimumSize: const Size(0, 44),
@@ -1541,6 +2119,65 @@ class _MembersTab extends StatelessWidget {
           ),
           const SizedBox(height: 14),
         ],
+
+        // Pending Join Requests (Owner & Authorized Sub-Admin approval)
+        if (canManage && pendingJoinReqs.isNotEmpty) ...[
+          Container(
+            padding: const EdgeInsets.all(14),
+            margin: const EdgeInsets.only(bottom: 14),
+            decoration: BoxDecoration(
+              color: AppColors.tealSurface,
+              borderRadius: BorderRadius.circular(16),
+              border: Border.all(color: AppColors.teal.withValues(alpha: 0.4)),
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  'Gözləyən giriş sorğuları (${pendingJoinReqs.length})',
+                  style: const TextStyle(
+                    fontWeight: FontWeight.w700,
+                    color: AppColors.teal,
+                  ),
+                ),
+                const SizedBox(height: 8),
+                ...pendingJoinReqs.map((req) {
+                  final u = state.userById(req.userId);
+                  return ListTile(
+                    contentPadding: EdgeInsets.zero,
+                    leading: AvatarBadge(
+                      initials: u?.initials ?? 'İ',
+                      size: 36,
+                      avatar: state.avatarById(u?.avatarId),
+                    ),
+                    title: Text(u?.fullName ?? req.userId,
+                        style: const TextStyle(fontWeight: FontWeight.w700)),
+                    subtitle: Text(req.note.isEmpty ? (u?.specialty ?? '') : req.note),
+                    trailing: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        IconButton(
+                          icon: const Icon(Icons.check_circle,
+                              color: AppColors.green),
+                          onPressed: () {
+                            state.respondToJoinRequest(req.id, approve: true);
+                            onToast('Giriş sorğusu təsdiqləndi!');
+                          },
+                        ),
+                        IconButton(
+                          icon: const Icon(Icons.cancel, color: AppColors.red),
+                          onPressed: () =>
+                              state.respondToJoinRequest(req.id, approve: false),
+                        ),
+                      ],
+                    ),
+                  );
+                }),
+              ],
+            ),
+          ),
+        ],
+
         Text(
           'İştirakçılar (${room.memberIds.length})',
           style: TextStyle(
@@ -1565,7 +2202,9 @@ class _MembersTab extends StatelessWidget {
               leading: AvatarBadge(
                 initials: u?.initials ?? 'İ',
                 size: 40,
-                bgColor: memberIsOwner ? AppColors.navy : const Color(0xFF475569),
+                avatar: state.avatarById(u?.avatarId),
+                bgColor:
+                    memberIsOwner ? AppColors.navy : const Color(0xFF475569),
               ),
               title: Text(
                 u?.fullName ?? uid,

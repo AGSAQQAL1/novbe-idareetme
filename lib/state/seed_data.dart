@@ -11,8 +11,12 @@ class SeedBundle {
   final List<ShiftAssignment> assignments;
   final List<AbsenceAlert> absenceAlerts;
   final List<RoomInvite> invites;
+  final List<RoomJoinRequest> joinRequests;
   final List<SwapRequest> swaps;
+  final List<DirectMessage> directMessages;
   final List<AppNotification> notifications;
+  final List<String> departments;
+  final List<MedicalAvatar> avatarLibrary;
   final String platformRules;
 
   const SeedBundle({
@@ -24,22 +28,122 @@ class SeedBundle {
     required this.assignments,
     required this.absenceAlerts,
     required this.invites,
+    required this.joinRequests,
     required this.swaps,
+    required this.directMessages,
     required this.notifications,
+    required this.departments,
+    required this.avatarLibrary,
     required this.platformRules,
   });
 }
 
+List<String> defaultDepartments() => const [
+      'Reanimasiya',
+      'Cərrahiyyə',
+      'Terapiya',
+      'Təcili Yardım',
+      'Kardiologiya',
+      'Pediatriya',
+      'Dermatologiya',
+      'Digər',
+    ];
+
+List<MedicalAvatar> defaultMedicalAvatars() => const [
+      MedicalAvatar(
+        id: 'av_emergency',
+        label: 'Təcili Yardım',
+        iconKey: 'emergency',
+        colorValue: 0xFFE53935,
+        bgValue: 0xFFFDECEC,
+      ),
+      MedicalAvatar(
+        id: 'av_therapy',
+        label: 'Kardiomonitor',
+        iconKey: 'therapy',
+        colorValue: 0xFF2B6CB0,
+        bgValue: 0xFFEBF4FF,
+      ),
+      MedicalAvatar(
+        id: 'av_cardio',
+        label: 'Kardiologiya',
+        iconKey: 'cardiology',
+        colorValue: 0xFFD93850,
+        bgValue: 0xFFFCE8EC,
+      ),
+      MedicalAvatar(
+        id: 'av_pediatrics',
+        label: 'Pediatriya',
+        iconKey: 'pediatrics',
+        colorValue: 0xFF0D9488,
+        bgValue: 0xFFE6F7F5,
+      ),
+      MedicalAvatar(
+        id: 'av_derma',
+        label: 'Dermatologiya',
+        iconKey: 'dermatology',
+        colorValue: 0xFF2F855A,
+        bgValue: 0xFFEAF7EF,
+      ),
+      MedicalAvatar(
+        id: 'av_hospital',
+        label: 'Klinika',
+        iconKey: 'medical',
+        colorValue: 0xFF3F97A2,
+        bgValue: 0xFFE7F2F3,
+      ),
+      MedicalAvatar(
+        id: 'av_doctor',
+        label: 'Həkim',
+        iconKey: 'doctor',
+        colorValue: 0xFF1E3A70,
+        bgValue: 0xFFE4ECF9,
+      ),
+      MedicalAvatar(
+        id: 'av_nurse',
+        label: 'Tibb bacısı',
+        iconKey: 'nurse',
+        colorValue: 0xFF0891B2,
+        bgValue: 0xFFE0F2FE,
+      ),
+      MedicalAvatar(
+        id: 'av_lab',
+        label: 'Laboratoriya',
+        iconKey: 'lab',
+        colorValue: 0xFF7C3AED,
+        bgValue: 0xFFF3E8FF,
+      ),
+      MedicalAvatar(
+        id: 'av_pharmacy',
+        label: 'Əczaçılıq',
+        iconKey: 'pharmacy',
+        colorValue: 0xFFD97706,
+        bgValue: 0xFFFEF3C7,
+      ),
+      MedicalAvatar(
+        id: 'av_shield',
+        label: 'VIP / Qorunan',
+        iconKey: 'shield',
+        colorValue: 0xFF6C3E9B,
+        bgValue: 0xFFEEE6F7,
+      ),
+      MedicalAvatar(
+        id: 'av_pulse',
+        label: 'Reanimasiya',
+        iconKey: 'pulse',
+        colorValue: 0xFFBE123C,
+        bgValue: 0xFFFFE4E6,
+      ),
+    ];
+
 SeedBundle buildInitialSeed() {
   final now = DateTime.now();
-  // Use current month/year & next month dynamically (current VM time is Dec 2026 -> next is Jan 2027)
   final nextMonthDate = DateTime(now.year, now.month + 1, 1);
   final curY = nextMonthDate.year;
   final curM = nextMonthDate.month;
   final prevY = now.year;
   final prevM = now.month;
 
-  // Compute default password hash once for fast startup (still salted SHA-256)
   final demoHash = SecurityHelper.hashPassword('123456', rounds: 2000);
   final roomPassHash = SecurityHelper.hashPassword('1234', rounds: 2000);
 
@@ -54,6 +158,8 @@ SeedBundle buildInitialSeed() {
       phone: '+994 50 412 33 44',
       specialty: 'Həkim',
       facility: 'Mərkəzi Klinika',
+      department: 'Təcili Yardım',
+      avatarId: 'av_doctor',
       passwordHash: demoHash,
       createdAt: now.subtract(const Duration(days: 60)),
     ),
@@ -67,6 +173,8 @@ SeedBundle buildInitialSeed() {
       phone: '+994 50 321 11 22',
       specialty: 'Həkim',
       facility: 'Mərkəzi Klinika',
+      department: 'Təcili Yardım',
+      avatarId: 'av_cardio',
       passwordHash: demoHash,
       createdAt: now.subtract(const Duration(days: 55)),
     ),
@@ -80,6 +188,8 @@ SeedBundle buildInitialSeed() {
       phone: '+994 55 234 56 78',
       specialty: 'Tibb bacısı',
       facility: 'Mərkəzi Klinika',
+      department: 'Terapiya',
+      avatarId: 'av_nurse',
       passwordHash: demoHash,
       createdAt: now.subtract(const Duration(days: 50)),
     ),
@@ -93,6 +203,8 @@ SeedBundle buildInitialSeed() {
       phone: '+994 51 678 90 12',
       specialty: 'Həkim',
       facility: 'Referans Poliklinik',
+      department: 'Pediatriya',
+      avatarId: 'av_pediatrics',
       passwordHash: demoHash,
       createdAt: now.subtract(const Duration(days: 48)),
     ),
@@ -106,6 +218,8 @@ SeedBundle buildInitialSeed() {
       phone: '+994 50 888 12 34',
       specialty: 'Baş həkim',
       facility: 'Mərkəzi Klinika',
+      department: 'Kardiologiya',
+      avatarId: 'av_pulse',
       passwordHash: demoHash,
       createdAt: now.subtract(const Duration(days: 45)),
     ),
@@ -119,6 +233,8 @@ SeedBundle buildInitialSeed() {
       phone: '+994 55 777 45 66',
       specialty: 'Həkim',
       facility: 'Respublika Diaqnostika Mərkəzi',
+      department: 'Reanimasiya',
+      avatarId: 'av_therapy',
       passwordHash: demoHash,
       createdAt: now.subtract(const Duration(days: 40)),
     ),
@@ -132,6 +248,8 @@ SeedBundle buildInitialSeed() {
       phone: '+994 70 555 22 11',
       specialty: 'Laborant',
       facility: 'MediStyle Hospital',
+      department: 'Digər',
+      avatarId: 'av_lab',
       passwordHash: demoHash,
       createdAt: now.subtract(const Duration(days: 35)),
     ),
@@ -145,6 +263,8 @@ SeedBundle buildInitialSeed() {
       phone: '+994 70 345 67 89',
       specialty: 'Sanitar',
       facility: 'Avrasiya Hospital',
+      department: 'Terapiya',
+      avatarId: 'av_pharmacy',
       passwordHash: demoHash,
       createdAt: now.subtract(const Duration(days: 30)),
     ),
@@ -163,8 +283,17 @@ SeedBundle buildInitialSeed() {
       roomType: RoomType.publicRoom,
       postToAnnouncements: true,
       iconKey: 'emergency',
+      avatarId: 'av_emergency',
       ownerId: 'u_resad',
-      memberIds: ['u_resad', 'u_aynur', 'u_leyla', 'u_elvin', 'u_anar', 'u_nigar', 'u_murad'],
+      memberIds: [
+        'u_resad',
+        'u_aynur',
+        'u_leyla',
+        'u_elvin',
+        'u_anar',
+        'u_nigar',
+        'u_murad'
+      ],
       moderatorIds: ['u_aynur'],
       createdAt: now.subtract(const Duration(days: 20)),
     ),
@@ -180,6 +309,7 @@ SeedBundle buildInitialSeed() {
       roomType: RoomType.publicRoom,
       postToAnnouncements: true,
       iconKey: 'therapy',
+      avatarId: 'av_therapy',
       ownerId: 'u_resad',
       memberIds: ['u_resad', 'u_leyla', 'u_kamran'],
       createdAt: now.subtract(const Duration(days: 15)),
@@ -190,13 +320,14 @@ SeedBundle buildInitialSeed() {
       shiftKind: ShiftKind.day,
       cityDistrict: 'Bakı, Yasamal rayonu',
       hospitalName: 'Referans Poliklinik',
-      category: 'Digər',
+      category: 'Pediatriya',
       rolePosition: 'Həkim',
       note: 'Parollu şöbə otağı (demo şifrə: 1234)',
       roomType: RoomType.passwordRoom,
       passwordHash: roomPassHash,
       postToAnnouncements: true,
       iconKey: 'pediatrics',
+      avatarId: 'av_pediatrics',
       ownerId: 'u_elvin',
       memberIds: ['u_elvin', 'u_nigar', 'u_leyla', 'u_aynur', 'u_murad'],
       createdAt: now.subtract(const Duration(days: 12)),
@@ -214,8 +345,16 @@ SeedBundle buildInitialSeed() {
       passwordHash: roomPassHash,
       postToAnnouncements: true,
       iconKey: 'cardiology',
+      avatarId: 'av_cardio',
       ownerId: 'u_anar',
-      memberIds: ['u_anar', 'u_resad', 'u_aynur', 'u_elvin', 'u_nigar', 'u_kamran'],
+      memberIds: [
+        'u_anar',
+        'u_resad',
+        'u_aynur',
+        'u_elvin',
+        'u_nigar',
+        'u_kamran'
+      ],
       createdAt: now.subtract(const Duration(days: 9)),
     ),
     Room(
@@ -224,12 +363,13 @@ SeedBundle buildInitialSeed() {
       shiftKind: ShiftKind.day,
       cityDistrict: 'Bakı, Xətai rayonu',
       hospitalName: 'MediStyle Hospital',
-      category: 'Digər',
+      category: 'Dermatologiya',
       rolePosition: 'Tibb bacısı',
       note: 'Gündüz ambulator qəbul növbəsi',
       roomType: RoomType.publicRoom,
       postToAnnouncements: true,
       iconKey: 'dermatology',
+      avatarId: 'av_derma',
       ownerId: 'u_leyla',
       memberIds: ['u_leyla', 'u_murad'],
       createdAt: now.subtract(const Duration(days: 5)),
@@ -246,6 +386,7 @@ SeedBundle buildInitialSeed() {
       roomType: RoomType.inviteOnly,
       postToAnnouncements: false,
       iconKey: 'shield',
+      avatarId: 'av_shield',
       ownerId: 'u_anar',
       memberIds: ['u_anar', 'u_aynur'],
       createdAt: now.subtract(const Duration(days: 3)),
@@ -259,7 +400,7 @@ SeedBundle buildInitialSeed() {
       authorId: 'u_resad',
       title: '${AzDates.monthYear(curY, curM)} növbə cədvəli elanı',
       body:
-          'Zəhmət olmasa ${AzDates.monthYear(curY, curM)} ayı üçün "Çıxa bilirəm" / "Çıxa bilmirəm" seçimlərinizi və maksimal növbə limitinizi qeyd edin.',
+          'Zəhmət olmasa ${AzDates.monthYear(curY, curM)} ayı üçün "Çıxa bilirəm" / "Çıxa bilmirəm" seçimlərinizi və maksimal növbə sayınızı qeyd edin. Şənbə-bazar günləri proqram tərəfindən avtomatik doldurulur.',
       isPinned: true,
       isMonthlySchedule: true,
       targetYear: curY,
@@ -285,9 +426,8 @@ SeedBundle buildInitialSeed() {
       roomId: 'r_cardiology',
       authorId: 'u_anar',
       title: 'Kardiologiya şöbəsi — yeni növbə təyini',
-      body: '04.01.2027 tarixindən etibarən gecə növbələri 18:00-da başlayacaq.',
+      body: 'Gecə növbələri 18:00-da başlayacaq.',
       isPinned: false,
-      isMonthlySchedule: false,
       createdAt: now.subtract(const Duration(hours: 14)),
     ),
     Announcement(
@@ -301,7 +441,6 @@ SeedBundle buildInitialSeed() {
     ),
   ];
 
-  // Sample availability entries for the upcoming month
   final daysCur = AzDates.daysInMonth(curY, curM);
   Map<int, bool> buildAvail(Set<int> unavailable) {
     final map = <int, bool>{};
@@ -361,7 +500,6 @@ SeedBundle buildInitialSeed() {
       month: curM,
       noSpecialDays: false,
       specialDays: [1, 20],
-      staffPerShift: 1,
       minRestDays: 1,
       isPublished: true,
       publishedAt: now.subtract(const Duration(hours: 12)),
@@ -371,7 +509,6 @@ SeedBundle buildInitialSeed() {
       year: curY,
       month: curM,
       noSpecialDays: true,
-      staffPerShift: 1,
       minRestDays: 1,
       isPublished: true,
       publishedAt: now.subtract(const Duration(hours: 10)),
@@ -381,7 +518,6 @@ SeedBundle buildInitialSeed() {
       year: curY,
       month: curM,
       noSpecialDays: true,
-      staffPerShift: 1,
       minRestDays: 1,
       isPublished: true,
       publishedAt: now.subtract(const Duration(hours: 8)),
@@ -392,15 +528,12 @@ SeedBundle buildInitialSeed() {
       month: prevM,
       noSpecialDays: false,
       specialDays: [31],
-      staffPerShift: 1,
       minRestDays: 1,
       isPublished: true,
       publishedAt: now.subtract(const Duration(days: 28)),
     ),
   ];
 
-  // Create realistic published shifts including an intentional cross-room conflict
-  // on day 6 for Rəşad (both Təcili Yardım and Kardiologiya!) so user can see the red circle immediately.
   final assignments = <ShiftAssignment>[
     ShiftAssignment(
       id: 'sa_1',
@@ -528,14 +661,14 @@ SeedBundle buildInitialSeed() {
       year: curY,
       month: curM,
       day: 24,
-      userId: null, // Empty slot for volunteer fill demo
+      userId: null,
       shiftKind: ShiftKind.day,
       startTime: '09:00',
       endTime: '18:00',
       isWeekend: AzDates.isWeekend(curY, curM, 24),
       isPublished: true,
     ),
-    // Past month history
+    // Previous month including historical special day (used by Priority #2!)
     ShiftAssignment(
       id: 'sa_prev_1',
       roomId: 'r_emergency',
@@ -554,17 +687,17 @@ SeedBundle buildInitialSeed() {
       roomId: 'r_emergency',
       year: prevY,
       month: prevM,
-      day: 18,
+      day: 31,
       userId: 'u_leyla',
       shiftKind: ShiftKind.day,
       startTime: '09:00',
       endTime: '18:00',
-      isWeekend: AzDates.isWeekend(prevY, prevM, 18),
+      isSpecialDay: true,
+      isWeekend: AzDates.isWeekend(prevY, prevM, 31),
       isPublished: true,
     ),
   ];
 
-  // Live absence tracking panel matching mockups (Gələcəklər: Leyla, Elvin | Gələ bilməyənlər: Anar, Nigar, Murad)
   final absenceAlerts = [
     AbsenceAlert(
       id: 'abs_1',
@@ -578,6 +711,35 @@ SeedBundle buildInitialSeed() {
       notComingUserIds: ['u_anar', 'u_nigar', 'u_murad'],
       userResponses: {},
       createdAt: now.subtract(const Duration(minutes: 15)),
+    ),
+  ];
+
+  final directMessages = [
+    DirectMessage(
+      id: 'dm_1',
+      fromUserId: 'u_leyla',
+      toUserId: 'u_resad',
+      body: 'Salam doktor, Təcili Yardım növbə cədvəlini təsdiqlədik?',
+      isRead: false,
+      createdAt: now.subtract(const Duration(minutes: 25)),
+    ),
+    DirectMessage(
+      id: 'dm_2',
+      fromUserId: 'u_elvin',
+      toUserId: 'u_resad',
+      body: '14-ü gündüz növbəsində dəyişiklik lazım olsa mənə yaza bilərsiniz.',
+      isRead: true,
+      createdAt: now.subtract(const Duration(hours: 3)),
+    ),
+  ];
+
+  final joinRequests = [
+    RoomJoinRequest(
+      id: 'jr_1',
+      roomId: 'r_emergency',
+      userId: 'u_kamran',
+      note: 'Təcili Yardım növbələrinə kömək etmək istəyirəm.',
+      createdAt: now.subtract(const Duration(hours: 1)),
     ),
   ];
 
@@ -616,25 +778,25 @@ SeedBundle buildInitialSeed() {
     ),
     AppNotification(
       id: 'n_4',
-      type: NotificationType.monthlySchedule,
+      type: NotificationType.joinRequest,
       recipientId: 'u_resad',
-      title: 'Kardiologiya şöbəsi',
-      body: '04.01.2027 • Referans Poliklinik',
-      roomId: 'r_cardiology',
-      createdAt: now.subtract(const Duration(hours: 5)),
+      title: 'Giriş sorğusu: Kamran Həsənov',
+      body: 'Kamran Həsənov "Təcili Yardım" otağına qoşulmaq istəyir.',
+      roomId: 'r_emergency',
+      relatedId: 'jr_1',
+      createdAt: now.subtract(const Duration(hours: 1)),
     ),
     AppNotification(
       id: 'n_5',
-      type: NotificationType.newAnnouncement,
+      type: NotificationType.monthlySchedule,
       recipientId: 'u_resad',
-      title: 'Dermatologiya',
-      body: '05.01.2027 • MediStyle Hospital',
-      roomId: 'r_derma',
-      createdAt: now.subtract(const Duration(hours: 8)),
+      title: 'Kardiologiya şöbəsi',
+      body: 'Referans Poliklinik • Gecə növbəsi',
+      roomId: 'r_cardiology',
+      createdAt: now.subtract(const Duration(hours: 5)),
     ),
   ];
 
-  // Platform rules start strictly EMPTY per Admin requirements!
   return SeedBundle(
     users: users,
     rooms: rooms,
@@ -644,8 +806,12 @@ SeedBundle buildInitialSeed() {
     assignments: assignments,
     absenceAlerts: absenceAlerts,
     invites: [],
+    joinRequests: joinRequests,
     swaps: [],
+    directMessages: directMessages,
     notifications: notifications,
+    departments: defaultDepartments(),
+    avatarLibrary: defaultMedicalAvatars(),
     platformRules: '',
   );
 }

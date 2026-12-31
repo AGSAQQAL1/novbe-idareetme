@@ -1,7 +1,9 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import '../../core/theme.dart';
+import '../../models/models.dart';
 import '../../state/app_state.dart';
+import '../../widgets/avatar_picker.dart';
 import '../../widgets/common_widgets.dart';
 import '../admin/admin_panel_screen.dart';
 import '../rooms/room_detail_screen.dart';
@@ -25,12 +27,11 @@ class _ProfileScreenState extends State<ProfileScreen> {
     super.dispose();
   }
 
-  /// Step-by-step Gmail verification dialog (required by prompt)
   void _openGmailVerificationFlow() {
     final state = context.read<AppState>();
     final emailCtrl = TextEditingController();
     final codeCtrl = TextEditingController();
-    var step = 0; // 0: enter gmail, 1: enter 6-digit code, 2: verified
+    var step = 0;
     String? error;
 
     showDialog(
@@ -43,13 +44,20 @@ class _ProfileScreenState extends State<ProfileScreen> {
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              // Step progress indicator
               Row(
                 children: [
                   _stepDot(1, step >= 0),
-                  Expanded(child: Divider(color: step >= 1 ? AppColors.teal : Colors.grey.shade300)),
+                  Expanded(
+                      child: Divider(
+                          color: step >= 1
+                              ? AppColors.teal
+                              : Colors.grey.shade300)),
                   _stepDot(2, step >= 1),
-                  Expanded(child: Divider(color: step >= 2 ? AppColors.green : Colors.grey.shade300)),
+                  Expanded(
+                      child: Divider(
+                          color: step >= 2
+                              ? AppColors.green
+                              : Colors.grey.shade300)),
                   _stepDot(3, step >= 2),
                 ],
               ),
@@ -100,7 +108,8 @@ class _ProfileScreenState extends State<ProfileScreen> {
               ] else ...[
                 const Row(
                   children: [
-                    Icon(Icons.verified_rounded, color: AppColors.green, size: 28),
+                    Icon(Icons.verified_rounded,
+                        color: AppColors.green, size: 28),
                     SizedBox(width: 8),
                     Expanded(
                       child: Text(
@@ -138,7 +147,8 @@ class _ProfileScreenState extends State<ProfileScreen> {
                     });
                   }
                 },
-                style: ElevatedButton.styleFrom(minimumSize: const Size(120, 42)),
+                style:
+                    ElevatedButton.styleFrom(minimumSize: const Size(120, 42)),
                 child: const Text('Kod göndər'),
               )
             else if (step == 1)
@@ -163,7 +173,8 @@ class _ProfileScreenState extends State<ProfileScreen> {
             else
               ElevatedButton(
                 onPressed: () => Navigator.pop(ctx),
-                style: ElevatedButton.styleFrom(minimumSize: const Size(100, 42)),
+                style:
+                    ElevatedButton.styleFrom(minimumSize: const Size(100, 42)),
                 child: const Text('Tamam'),
               ),
           ],
@@ -292,40 +303,55 @@ class _ProfileScreenState extends State<ProfileScreen> {
       appBar: AppBar(
         backgroundColor: AppColors.navy,
         foregroundColor: Colors.white,
-        title: const Text('Profil', style: TextStyle(color: Colors.white)),
+        title: Text(state.tr('nav_profile'),
+            style: const TextStyle(color: Colors.white)),
         actions: [
           IconButton(
             icon: const Icon(Icons.settings_outlined, color: Colors.white),
-            onPressed: () {
-              Navigator.of(context).push(
-                MaterialPageRoute(builder: (_) => const SettingsScreen()),
-              );
-            },
+            onPressed: () => Navigator.of(context).push(
+              MaterialPageRoute(builder: (_) => const SettingsScreen()),
+            ),
           ),
         ],
       ),
       body: ListView(
         padding: const EdgeInsets.fromLTRB(16, 18, 16, 26),
         children: [
+          // Medical Avatar with tap-to-change picker!
           Center(
-            child: Stack(
-              children: [
-                CircleAvatar(
-                  radius: 44,
-                  backgroundColor: Colors.grey.shade400,
-                  child: const Icon(Icons.person_rounded,
-                      size: 56, color: Colors.white70),
-                ),
-                Positioned(
-                  right: 0,
-                  bottom: 0,
-                  child: AvatarBadge(
+            child: GestureDetector(
+              onTap: () async {
+                final picked = await showMedicalAvatarPicker(
+                  context,
+                  selectedAvatarId: user.avatarId,
+                  forProfile: true,
+                );
+                if (picked != null) {
+                  state.updateProfile(avatarId: picked.id);
+                }
+              },
+              child: Stack(
+                children: [
+                  AvatarBadge(
                     initials: user.initials,
-                    size: 28,
-                    bgColor: AppColors.navyDark,
+                    size: 88,
+                    avatar: state.avatarById(user.avatarId),
                   ),
-                ),
-              ],
+                  Positioned(
+                    right: 0,
+                    bottom: 0,
+                    child: Container(
+                      padding: const EdgeInsets.all(6),
+                      decoration: const BoxDecoration(
+                        color: AppColors.navyDark,
+                        shape: BoxShape.circle,
+                      ),
+                      child: const Icon(Icons.edit_rounded,
+                          size: 14, color: Colors.white),
+                    ),
+                  ),
+                ],
+              ),
             ),
           ),
           const SizedBox(height: 10),
@@ -340,9 +366,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
             ),
           ),
 
-          // STRICT REQUIREMENT:
-          // Between Name and Specialty: clean space + "Gmail-i doğrula" button
-          // (NO static "Təsdiqlənib" badge or hardcoded email before user completes flow!)
+          // Gmail Verification button between Name and Specialty
           const SizedBox(height: 12),
           Center(
             child: user.emailVerified
@@ -419,16 +443,17 @@ class _ProfileScreenState extends State<ProfileScreen> {
           ],
           const SizedBox(height: 16),
 
-          // Admin Panel shortcut (visible strictly ONLY to rufetmensimli196@gmail.com!)
-          if (state.isCurrentAdmin) ...[
+          if (state.hasAnyAdminAccess) ...[
             ElevatedButton.icon(
-              onPressed: () {
-                Navigator.of(context).push(
-                  MaterialPageRoute(builder: (_) => const AdminPanelScreen()),
-                );
-              },
+              onPressed: () => Navigator.of(context).push(
+                MaterialPageRoute(builder: (_) => const AdminPanelScreen()),
+              ),
               icon: const Icon(Icons.admin_panel_settings_rounded),
-              label: const Text('Admin Paneli'),
+              label: Text(
+                state.isCurrentAdmin
+                    ? state.tr('admin_panel')
+                    : state.tr('sub_admin_panel'),
+              ),
               style: ElevatedButton.styleFrom(
                 backgroundColor: AppColors.teal,
                 minimumSize: const Size(double.infinity, 48),
@@ -466,18 +491,20 @@ class _ProfileScreenState extends State<ProfileScreen> {
               child: Column(
                 children: foundUsers.map((fu) {
                   return ListTile(
-                    leading: AvatarBadge(initials: fu.initials, size: 36),
+                    leading: AvatarBadge(
+                      initials: fu.initials,
+                      size: 36,
+                      avatar: state.avatarById(fu.avatarId),
+                    ),
                     title: Text(fu.fullName,
                         style: const TextStyle(fontWeight: FontWeight.w700)),
                     subtitle: Text('${fu.specialty} • ${fu.facility}'),
                     trailing: const Icon(Icons.chevron_right_rounded),
-                    onTap: () {
-                      Navigator.of(context).push(
-                        MaterialPageRoute(
-                          builder: (_) => UserProfileScreen(userId: fu.id),
-                        ),
-                      );
-                    },
+                    onTap: () => Navigator.of(context).push(
+                      MaterialPageRoute(
+                        builder: (_) => UserProfileScreen(userId: fu.id),
+                      ),
+                    ),
                   );
                 }).toList(),
               ),
@@ -512,13 +539,11 @@ class _ProfileScreenState extends State<ProfileScreen> {
                       final r = myRooms[idx];
                       return InkWell(
                         borderRadius: BorderRadius.circular(14),
-                        onTap: () {
-                          Navigator.of(context).push(
-                            MaterialPageRoute(
-                              builder: (_) => RoomDetailScreen(roomId: r.id),
-                            ),
-                          );
-                        },
+                        onTap: () => Navigator.of(context).push(
+                          MaterialPageRoute(
+                            builder: (_) => RoomDetailScreen(roomId: r.id),
+                          ),
+                        ),
                         child: Container(
                           width: 175,
                           padding: const EdgeInsets.all(12),
@@ -533,7 +558,11 @@ class _ProfileScreenState extends State<ProfileScreen> {
                             children: [
                               Row(
                                 children: [
-                                  RoomIconTile(iconKey: r.iconKey, size: 28),
+                                  RoomIconTile(
+                                    iconKey: r.iconKey,
+                                    size: 28,
+                                    avatar: state.avatarById(r.avatarId),
+                                  ),
                                   const SizedBox(width: 8),
                                   Expanded(
                                     child: Text(
@@ -564,6 +593,81 @@ class _ProfileScreenState extends State<ProfileScreen> {
                   ),
           ),
           const SizedBox(height: 18),
+
+          // Message Privacy Card (3 categories!)
+          Container(
+            padding: const EdgeInsets.all(14),
+            decoration: BoxDecoration(
+              color: context.cardBg,
+              borderRadius: BorderRadius.circular(18),
+              border: Border.all(color: context.softBorder),
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  state.tr('message_privacy'),
+                  style: TextStyle(
+                    fontSize: 15.5,
+                    fontWeight: FontWeight.w700,
+                    color: context.primaryText,
+                  ),
+                ),
+                const SizedBox(height: 6),
+                ...MessagePrivacy.values.map(
+                  (p) => RadioListTile<MessagePrivacy>(
+                    dense: true,
+                    contentPadding: EdgeInsets.zero,
+                    value: p,
+                    groupValue: user.messagePrivacy,
+                    title: Text(p.label, style: const TextStyle(fontSize: 13.5)),
+                    onChanged: (v) {
+                      if (v != null) state.setMessagePrivacy(v);
+                    },
+                  ),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 16),
+
+          // Personal Blocked Users
+          if (user.blockedUserIds.isNotEmpty) ...[
+            Container(
+              padding: const EdgeInsets.all(14),
+              decoration: BoxDecoration(
+                color: context.cardBg,
+                borderRadius: BorderRadius.circular(18),
+                border: Border.all(color: context.softBorder),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    state.tr('blocked_users'),
+                    style: const TextStyle(
+                      fontSize: 15,
+                      fontWeight: FontWeight.w700,
+                      color: AppColors.red,
+                    ),
+                  ),
+                  ...user.blockedUserIds.map((bid) {
+                    final bu = state.userById(bid);
+                    return ListTile(
+                      contentPadding: EdgeInsets.zero,
+                      leading: AvatarBadge(initials: bu?.initials ?? 'İ', size: 32),
+                      title: Text(bu?.fullName ?? bid),
+                      trailing: TextButton(
+                        onPressed: () => state.togglePersonalBlock(bid),
+                        child: Text(state.tr('unblock')),
+                      ),
+                    );
+                  }),
+                ],
+              ),
+            ),
+            const SizedBox(height: 16),
+          ],
 
           // Edit Info Card
           Container(
@@ -660,7 +764,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
                 const Divider(height: 1),
                 ListTile(
                   leading: const Icon(Icons.description_outlined),
-                  title: const Text('Qaydalar'),
+                  title: Text(state.tr('rules')),
                   trailing: const Icon(Icons.chevron_right_rounded),
                   onTap: () => Navigator.of(context).push(
                     MaterialPageRoute(builder: (_) => const RulesScreen()),
@@ -680,8 +784,9 @@ class _ProfileScreenState extends State<ProfileScreen> {
                 borderRadius: BorderRadius.circular(14),
               ),
             ),
-            child: const Text('Hesabdan çıx',
-                style: TextStyle(fontSize: 15.5, fontWeight: FontWeight.w700)),
+            child: Text(state.tr('logout'),
+                style: const TextStyle(
+                    fontSize: 15.5, fontWeight: FontWeight.w700)),
           ),
         ],
       ),

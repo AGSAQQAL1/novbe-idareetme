@@ -1,12 +1,43 @@
 import 'package:flutter/material.dart';
-import '../core/theme.dart';
 import '../models/models.dart';
+
+IconData medicalIconData(String key) {
+  switch (key) {
+    case 'emergency':
+      return Icons.medical_services_rounded;
+    case 'therapy':
+      return Icons.monitor_heart_rounded;
+    case 'pediatrics':
+      return Icons.child_care_rounded;
+    case 'cardiology':
+      return Icons.favorite_rounded;
+    case 'dermatology':
+      return Icons.spa_rounded;
+    case 'doctor':
+      return Icons.person_search_rounded;
+    case 'nurse':
+      return Icons.healing_rounded;
+    case 'lab':
+      return Icons.biotech_rounded;
+    case 'pharmacy':
+      return Icons.medication_rounded;
+    case 'pulse':
+      return Icons.emergency_rounded;
+    case 'shield':
+      return Icons.verified_user_rounded;
+    case 'vaccine':
+      return Icons.vaccines_rounded;
+    default:
+      return Icons.local_hospital_rounded;
+  }
+}
 
 class AvatarBadge extends StatelessWidget {
   final String initials;
   final double size;
   final Color? bgColor;
   final Color? textColor;
+  final MedicalAvatar? avatar;
 
   const AvatarBadge({
     super.key,
@@ -14,10 +45,32 @@ class AvatarBadge extends StatelessWidget {
     this.size = 40,
     this.bgColor,
     this.textColor,
+    this.avatar,
   });
 
   @override
   Widget build(BuildContext context) {
+    if (avatar != null) {
+      final isDark = Theme.of(context).brightness == Brightness.dark;
+      final bg = Color(avatar!.bgValue);
+      final fg = Color(avatar!.colorValue);
+      return Container(
+        width: size,
+        height: size,
+        decoration: BoxDecoration(
+          color: isDark ? bg.withValues(alpha: 0.22) : bg,
+          shape: BoxShape.circle,
+          border: Border.all(color: fg.withValues(alpha: 0.28), width: 1.2),
+        ),
+        alignment: Alignment.center,
+        child: Icon(
+          medicalIconData(avatar!.iconKey),
+          color: fg,
+          size: size * 0.52,
+        ),
+      );
+    }
+
     return Container(
       width: size,
       height: size,
@@ -41,63 +94,65 @@ class AvatarBadge extends StatelessWidget {
 class RoomIconTile extends StatelessWidget {
   final String iconKey;
   final double size;
+  final MedicalAvatar? avatar;
 
   const RoomIconTile({
     super.key,
     required this.iconKey,
     this.size = 54,
+    this.avatar,
   });
 
   @override
   Widget build(BuildContext context) {
-    IconData icon;
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final key = avatar?.iconKey ?? iconKey;
     Color fg;
     Color bg;
-    switch (iconKey) {
-      case 'emergency':
-        icon = Icons.medical_services_rounded;
-        fg = const Color(0xFFE53935);
-        bg = const Color(0xFFFDECEC);
-        break;
-      case 'therapy':
-        icon = Icons.monitor_heart_rounded;
-        fg = const Color(0xFF2B6CB0);
-        bg = const Color(0xFFEBF4FF);
-        break;
-      case 'pediatrics':
-        icon = Icons.child_care_rounded;
-        fg = const Color(0xFF0D9488);
-        bg = const Color(0xFFE6F7F5);
-        break;
-      case 'cardiology':
-        icon = Icons.favorite_rounded;
-        fg = const Color(0xFFD93850);
-        bg = const Color(0xFFFCE8EC);
-        break;
-      case 'dermatology':
-        icon = Icons.spa_rounded;
-        fg = const Color(0xFF2F855A);
-        bg = const Color(0xFFEAF7EF);
-        break;
-      case 'shield':
-        icon = Icons.verified_user_rounded;
-        fg = AppColors.purple;
-        bg = AppColors.purpleSoft;
-        break;
-      default:
-        icon = Icons.local_hospital_rounded;
-        fg = AppColors.teal;
-        bg = AppColors.tealSurface;
+
+    if (avatar != null) {
+      fg = Color(avatar!.colorValue);
+      bg = Color(avatar!.bgValue);
+    } else {
+      switch (key) {
+        case 'emergency':
+          fg = const Color(0xFFE53935);
+          bg = const Color(0xFFFDECEC);
+          break;
+        case 'therapy':
+          fg = const Color(0xFF2B6CB0);
+          bg = const Color(0xFFEBF4FF);
+          break;
+        case 'pediatrics':
+          fg = const Color(0xFF0D9488);
+          bg = const Color(0xFFE6F7F5);
+          break;
+        case 'cardiology':
+          fg = const Color(0xFFD93850);
+          bg = const Color(0xFFFCE8EC);
+          break;
+        case 'dermatology':
+          fg = const Color(0xFF2F855A);
+          bg = const Color(0xFFEAF7EF);
+          break;
+        case 'shield':
+          fg = const Color(0xFF6C3E9B);
+          bg = const Color(0xFFEEE6F7);
+          break;
+        default:
+          fg = const Color(0xFF3F97A2);
+          bg = const Color(0xFFE7F2F3);
+      }
     }
 
     return Container(
       width: size,
       height: size,
       decoration: BoxDecoration(
-        color: context.isDark ? bg.withValues(alpha: 0.18) : bg,
+        color: isDark ? bg.withValues(alpha: 0.2) : bg,
         borderRadius: BorderRadius.circular(14),
       ),
-      child: Icon(icon, color: fg, size: size * 0.54),
+      child: Icon(medicalIconData(key), color: fg, size: size * 0.54),
     );
   }
 }
@@ -113,12 +168,12 @@ class PrivacyLockIcon extends StatelessWidget {
         return Container(
           padding: const EdgeInsets.all(8),
           decoration: BoxDecoration(
-            color: AppColors.green.withValues(alpha: 0.14),
+            color: const Color(0xFF26A96C).withValues(alpha: 0.14),
             borderRadius: BorderRadius.circular(12),
           ),
           child: const Icon(
             Icons.lock_open_rounded,
-            color: AppColors.green,
+            color: Color(0xFF26A96C),
             size: 24,
           ),
         );
@@ -126,12 +181,12 @@ class PrivacyLockIcon extends StatelessWidget {
         return Container(
           padding: const EdgeInsets.all(8),
           decoration: BoxDecoration(
-            color: AppColors.greyLock.withValues(alpha: 0.18),
+            color: const Color(0xFF8E99AB).withValues(alpha: 0.18),
             borderRadius: BorderRadius.circular(12),
           ),
           child: const Icon(
             Icons.lock_rounded,
-            color: AppColors.greyLock,
+            color: Color(0xFF8E99AB),
             size: 24,
           ),
         );
@@ -139,12 +194,12 @@ class PrivacyLockIcon extends StatelessWidget {
         return Container(
           padding: const EdgeInsets.all(8),
           decoration: BoxDecoration(
-            color: AppColors.purple.withValues(alpha: 0.15),
+            color: const Color(0xFF6C3E9B).withValues(alpha: 0.15),
             borderRadius: BorderRadius.circular(12),
           ),
           child: const Icon(
             Icons.shield_outlined,
-            color: AppColors.purple,
+            color: Color(0xFF6C3E9B),
             size: 24,
           ),
         );

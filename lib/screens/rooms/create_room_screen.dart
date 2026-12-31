@@ -3,6 +3,7 @@ import 'package:provider/provider.dart';
 import '../../core/theme.dart';
 import '../../models/models.dart';
 import '../../state/app_state.dart';
+import '../../widgets/avatar_picker.dart';
 import '../../widgets/common_widgets.dart';
 import 'room_detail_screen.dart';
 
@@ -14,29 +15,12 @@ class CreateRoomScreen extends StatefulWidget {
 }
 
 class _CreateRoomScreenState extends State<CreateRoomScreen> {
-  static const List<String> _categories = [
-    'Reanimasiya',
-    'Cərrahiyyə',
-    'Terapiya',
-    'Təcili Yardım',
-    'Digər',
-  ];
-
   static const List<String> _roles = [
     'Həkim',
     'Tibb bacısı',
     'Sanitar',
     'Porter',
     'Digər',
-  ];
-
-  static const List<String> _icons = [
-    'emergency',
-    'therapy',
-    'pediatrics',
-    'cardiology',
-    'dermatology',
-    'medical',
   ];
 
   final _nameCtrl = TextEditingController();
@@ -48,11 +32,12 @@ class _CreateRoomScreenState extends State<CreateRoomScreen> {
   final _roomPassCtrl = TextEditingController();
 
   ShiftKind _shiftKind = ShiftKind.day;
-  String _selectedCategory = 'Reanimasiya';
+  String? _selectedCategory;
   String _selectedRole = 'Həkim';
   RoomType _roomType = RoomType.publicRoom;
   bool _postToAnnouncements = true;
   String _iconKey = 'medical';
+  String? _selectedAvatarId = 'av_hospital';
   String? _error;
 
   @override
@@ -67,50 +52,18 @@ class _CreateRoomScreenState extends State<CreateRoomScreen> {
     super.dispose();
   }
 
-  void _pickIcon() {
-    showModalBottomSheet(
-      context: context,
-      builder: (ctx) => Padding(
-        padding: const EdgeInsets.all(20),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            const Text(
-              'Otaq ikonu seçin',
-              style: TextStyle(fontSize: 17, fontWeight: FontWeight.w700),
-            ),
-            const SizedBox(height: 16),
-            Wrap(
-              spacing: 12,
-              runSpacing: 12,
-              children: _icons.map((k) {
-                final selected = k == _iconKey;
-                return InkWell(
-                  borderRadius: BorderRadius.circular(14),
-                  onTap: () {
-                    setState(() => _iconKey = k);
-                    Navigator.pop(ctx);
-                  },
-                  child: Container(
-                    padding: const EdgeInsets.all(4),
-                    decoration: BoxDecoration(
-                      borderRadius: BorderRadius.circular(16),
-                      border: Border.all(
-                        color: selected ? AppColors.teal : Colors.transparent,
-                        width: 2,
-                      ),
-                    ),
-                    child: RoomIconTile(iconKey: k, size: 54),
-                  ),
-                );
-              }).toList(),
-            ),
-            const SizedBox(height: 10),
-          ],
-        ),
-      ),
+  Future<void> _pickAvatar() async {
+    final picked = await showMedicalAvatarPicker(
+      context,
+      selectedAvatarId: _selectedAvatarId,
+      forProfile: false,
     );
+    if (picked != null) {
+      setState(() {
+        _selectedAvatarId = picked.id;
+        _iconKey = picked.iconKey;
+      });
+    }
   }
 
   void _submit() {
@@ -125,11 +78,10 @@ class _CreateRoomScreenState extends State<CreateRoomScreen> {
       return;
     }
 
-    final cat = _selectedCategory == 'Digər'
-        ? (_customCategoryCtrl.text.trim().isEmpty
-            ? 'Digər'
-            : _customCategoryCtrl.text.trim())
-        : _selectedCategory;
+    final catRaw = _selectedCategory ?? 'Digər';
+    final cat = catRaw == 'Digər' && _customCategoryCtrl.text.trim().isNotEmpty
+        ? _customCategoryCtrl.text.trim()
+        : catRaw;
     final role = _selectedRole == 'Digər'
         ? (_customRoleCtrl.text.trim().isEmpty
             ? 'Digər'
@@ -152,6 +104,7 @@ class _CreateRoomScreenState extends State<CreateRoomScreen> {
           password: _roomPassCtrl.text,
           postToAnnouncements: _postToAnnouncements,
           iconKey: _iconKey,
+          avatarId: _selectedAvatarId,
         );
 
     if (room != null && mounted) {
@@ -163,8 +116,15 @@ class _CreateRoomScreenState extends State<CreateRoomScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final state = context.watch<AppState>();
+    final categories = state.departments;
+    final effectiveCat = (_selectedCategory != null &&
+            categories.contains(_selectedCategory))
+        ? _selectedCategory!
+        : (categories.isNotEmpty ? categories.first : 'Digər');
     final bg = context.isDark ? AppColors.bgDark : AppColors.tealSurface;
     final isInviteOnly = _roomType == RoomType.inviteOnly;
+    final av = state.avatarById(_selectedAvatarId);
 
     return Scaffold(
       backgroundColor: bg,
@@ -177,27 +137,10 @@ class _CreateRoomScreenState extends State<CreateRoomScreen> {
         title: const Text('Yeni otaq yarat'),
         actions: [
           GestureDetector(
-            onTap: _pickIcon,
+            onTap: _pickAvatar,
             child: Padding(
               padding: const EdgeInsets.only(right: 14),
-              child: Stack(
-                alignment: Alignment.center,
-                children: [
-                  Container(
-                    width: 40,
-                    height: 40,
-                    decoration: BoxDecoration(
-                      color: AppColors.teal.withValues(alpha: 0.2),
-                      shape: BoxShape.circle,
-                    ),
-                    child: const Icon(
-                      Icons.add_a_photo_outlined,
-                      color: AppColors.teal,
-                      size: 20,
-                    ),
-                  ),
-                ],
-              ),
+              child: RoomIconTile(iconKey: _iconKey, size: 38, avatar: av),
             ),
           ),
         ],
@@ -213,8 +156,6 @@ class _CreateRoomScreenState extends State<CreateRoomScreen> {
               decoration: const InputDecoration(hintText: 'Məs: Təcili yardım'),
             ),
             const SizedBox(height: 14),
-
-            // Separate Day/Night shift toggle matching mockup
             Row(
               children: [
                 Text(
@@ -237,7 +178,6 @@ class _CreateRoomScreenState extends State<CreateRoomScreen> {
               ],
             ),
             const SizedBox(height: 14),
-
             _label('Şəhər / Rayon'),
             TextField(
               controller: _cityCtrl,
@@ -245,7 +185,6 @@ class _CreateRoomScreenState extends State<CreateRoomScreen> {
                   const InputDecoration(hintText: 'Məs: Bakı, Nəsimi rayonu'),
             ),
             const SizedBox(height: 14),
-
             _label('Xəstəxana adı'),
             TextField(
               controller: _hospitalCtrl,
@@ -253,13 +192,12 @@ class _CreateRoomScreenState extends State<CreateRoomScreen> {
                   const InputDecoration(hintText: 'Xəstəxana adını daxil edin'),
             ),
             const SizedBox(height: 14),
-
             _label('Kateqoriya / Şöbə'),
             Wrap(
               spacing: 8,
               runSpacing: 8,
-              children: _categories.map((cat) {
-                final active = cat == _selectedCategory;
+              children: categories.map((cat) {
+                final active = cat == effectiveCat;
                 return ChoiceChip(
                   label: Text(cat),
                   selected: active,
@@ -277,7 +215,7 @@ class _CreateRoomScreenState extends State<CreateRoomScreen> {
                 );
               }).toList(),
             ),
-            if (_selectedCategory == 'Digər') ...[
+            if (effectiveCat == 'Digər') ...[
               const SizedBox(height: 8),
               TextField(
                 controller: _customCategoryCtrl,
@@ -286,7 +224,6 @@ class _CreateRoomScreenState extends State<CreateRoomScreen> {
               ),
             ],
             const SizedBox(height: 14),
-
             _label('Vəzifə / İxtisas'),
             Wrap(
               spacing: 8,
@@ -314,21 +251,19 @@ class _CreateRoomScreenState extends State<CreateRoomScreen> {
               const SizedBox(height: 8),
               TextField(
                 controller: _customRoleCtrl,
-                decoration:
-                    const InputDecoration(hintText: 'Vəzifə / ixtisas daxil edin'),
+                decoration: const InputDecoration(
+                    hintText: 'Vəzifə / ixtisas daxil edin'),
               ),
             ],
             const SizedBox(height: 14),
-
             _label('Qeyd'),
             TextField(
               controller: _noteCtrl,
               maxLines: 2,
-              decoration:
-                  const InputDecoration(hintText: 'Otaq haqqında əlavə məlumat...'),
+              decoration: const InputDecoration(
+                  hintText: 'Otaq haqqında əlavə məlumat...'),
             ),
             const SizedBox(height: 16),
-
             _label('Məxfilik tənzimləmələri'),
             _segmentedRow<RoomType>(
               values: const [
@@ -341,7 +276,6 @@ class _CreateRoomScreenState extends State<CreateRoomScreen> {
               onSelect: (v) {
                 setState(() {
                   _roomType = v;
-                  // Auto-disable announcement posting for invite-only rooms!
                   if (v == RoomType.inviteOnly) {
                     _postToAnnouncements = false;
                   }
@@ -360,7 +294,6 @@ class _CreateRoomScreenState extends State<CreateRoomScreen> {
               ),
             ],
             const SizedBox(height: 14),
-
             Container(
               padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
               decoration: BoxDecoration(
@@ -405,7 +338,6 @@ class _CreateRoomScreenState extends State<CreateRoomScreen> {
                 ],
               ),
             ),
-
             if (_error != null) ...[
               const SizedBox(height: 12),
               Container(
@@ -426,7 +358,6 @@ class _CreateRoomScreenState extends State<CreateRoomScreen> {
               ),
             ],
             const SizedBox(height: 20),
-
             ElevatedButton(
               onPressed: _submit,
               style: ElevatedButton.styleFrom(
@@ -447,19 +378,17 @@ class _CreateRoomScreenState extends State<CreateRoomScreen> {
     );
   }
 
-  Widget _label(String text) {
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 6),
-      child: Text(
-        text,
-        style: TextStyle(
-          fontSize: 14,
-          fontWeight: FontWeight.w700,
-          color: context.primaryText,
+  Widget _label(String text) => Padding(
+        padding: const EdgeInsets.only(bottom: 6),
+        child: Text(
+          text,
+          style: TextStyle(
+            fontSize: 14,
+            fontWeight: FontWeight.w700,
+            color: context.primaryText,
+          ),
         ),
-      ),
-    );
-  }
+      );
 
   Widget _segmentedRow<T>({
     required List<T> values,

@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
+import '../../core/i18n.dart';
 import '../../core/theme.dart';
 import '../../state/app_state.dart';
 import 'rules_screen.dart';
@@ -14,10 +15,32 @@ class SettingsScreen extends StatelessWidget {
     final isDark = state.themeMode == ThemeMode.dark;
 
     return Scaffold(
-      appBar: AppBar(title: const Text('Ayarlar')),
+      appBar: AppBar(title: Text(state.tr('settings'))),
       body: ListView(
         padding: const EdgeInsets.all(16),
         children: [
+          _sectionTitle(context, state.tr('language')),
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+            decoration: BoxDecoration(
+              color: context.cardBg,
+              borderRadius: BorderRadius.circular(16),
+              border: Border.all(color: context.softBorder),
+            ),
+            child: Wrap(
+              spacing: 8,
+              children: AppLanguage.values.map((lang) {
+                final active = state.languageCode == lang.code;
+                return ChoiceChip(
+                  label: Text(lang.displayName),
+                  selected: active,
+                  selectedColor: AppColors.teal.withValues(alpha: 0.25),
+                  onSelected: (_) => state.setLanguage(lang.code),
+                );
+              }).toList(),
+            ),
+          ),
+          const SizedBox(height: 18),
           _sectionTitle(context, 'Görünüş'),
           Container(
             decoration: BoxDecoration(
@@ -26,7 +49,7 @@ class SettingsScreen extends StatelessWidget {
               border: Border.all(color: context.softBorder),
             ),
             child: SwitchListTile(
-              title: const Text('Qaranlıq rejim (Dark Mode)'),
+              title: Text(state.tr('dark_mode')),
               subtitle: Text(
                 isDark ? 'Aktivdir' : 'Açıq rejim aktivdir',
                 style: TextStyle(color: context.mutedText, fontSize: 12.5),
@@ -57,7 +80,7 @@ class SettingsScreen extends StatelessWidget {
                 ),
                 const Divider(height: 1),
                 SwitchListTile(
-                  title: const Text('Cədvəl dərc edildi / dəyişdirmə'),
+                  title: const Text('Cədvəl dərc edildi / dəyişiklik'),
                   value: prefs.schedulePublished,
                   onChanged: (v) => state.updateNotifPrefs(
                     prefs.copyWith(schedulePublished: v),
@@ -81,7 +104,7 @@ class SettingsScreen extends StatelessWidget {
                 ),
                 const Divider(height: 1),
                 SwitchListTile(
-                  title: const Text('Otaq dəvətləri'),
+                  title: const Text('Otaq dəvətləri və giriş sorğuları'),
                   value: prefs.invites,
                   onChanged: (v) => state.updateNotifPrefs(
                     prefs.copyWith(invites: v),
@@ -93,6 +116,14 @@ class SettingsScreen extends StatelessWidget {
                   value: prefs.absences,
                   onChanged: (v) => state.updateNotifPrefs(
                     prefs.copyWith(absences: v),
+                  ),
+                ),
+                const Divider(height: 1),
+                SwitchListTile(
+                  title: const Text('Şəxsi mesaj bildirişləri'),
+                  value: prefs.directMessages,
+                  onChanged: (v) => state.updateNotifPrefs(
+                    prefs.copyWith(directMessages: v),
                   ),
                 ),
               ],
@@ -110,7 +141,7 @@ class SettingsScreen extends StatelessWidget {
               children: [
                 ListTile(
                   leading: const Icon(Icons.description_outlined),
-                  title: const Text('Qaydalar'),
+                  title: Text(state.tr('rules')),
                   trailing: const Icon(Icons.chevron_right_rounded),
                   onTap: () => Navigator.of(context).push(
                     MaterialPageRoute(builder: (_) => const RulesScreen()),

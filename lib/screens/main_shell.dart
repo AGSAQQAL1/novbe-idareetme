@@ -25,13 +25,12 @@ class _MainShellState extends State<MainShell> {
     _index = widget.initialIndex;
   }
 
-  void _goToTab(int idx) {
-    setState(() => _index = idx);
-  }
+  void _goToTab(int idx) => setState(() => _index = idx);
 
   @override
   Widget build(BuildContext context) {
-    final unread = context.watch<AppState>().unreadNotificationCount;
+    final state = context.watch<AppState>();
+    final unread = state.unreadNotificationCount;
 
     final pages = [
       HomeScreen(onNavigateTab: _goToTab),
@@ -50,31 +49,31 @@ class _MainShellState extends State<MainShell> {
         currentIndex: _index,
         onTap: _goToTab,
         items: [
-          const BottomNavigationBarItem(
-            icon: Icon(Icons.home_outlined),
-            activeIcon: Icon(Icons.home_rounded),
-            label: 'Əsas Səhifə',
+          BottomNavigationBarItem(
+            icon: const Icon(Icons.home_outlined),
+            activeIcon: const Icon(Icons.home_rounded),
+            label: state.tr('nav_home'),
           ),
-          const BottomNavigationBarItem(
-            icon: Icon(Icons.meeting_room_outlined),
-            activeIcon: Icon(Icons.meeting_room_rounded),
-            label: 'Otaqlar',
+          BottomNavigationBarItem(
+            icon: const Icon(Icons.meeting_room_outlined),
+            activeIcon: const Icon(Icons.meeting_room_rounded),
+            label: state.tr('nav_rooms'),
           ),
-          const BottomNavigationBarItem(
-            icon: Icon(Icons.calendar_month_outlined),
-            activeIcon: Icon(Icons.calendar_month_rounded),
-            label: 'Növbələrim',
+          BottomNavigationBarItem(
+            icon: const Icon(Icons.calendar_month_outlined),
+            activeIcon: const Icon(Icons.calendar_month_rounded),
+            label: state.tr('nav_shifts'),
           ),
           BottomNavigationBarItem(
             icon: _NotifIcon(icon: Icons.notifications_outlined, count: unread),
             activeIcon:
                 _NotifIcon(icon: Icons.notifications_rounded, count: unread),
-            label: 'Bildirişlər',
+            label: state.tr('nav_notifs'),
           ),
-          const BottomNavigationBarItem(
-            icon: Icon(Icons.person_outline_rounded),
-            activeIcon: Icon(Icons.person_rounded),
-            label: 'Profil',
+          BottomNavigationBarItem(
+            icon: const Icon(Icons.person_outline_rounded),
+            activeIcon: const Icon(Icons.person_rounded),
+            label: state.tr('nav_profile'),
           ),
         ],
       ),

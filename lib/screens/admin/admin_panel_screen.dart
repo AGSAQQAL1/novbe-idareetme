@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
+import 'package:uuid/uuid.dart';
 import '../../core/theme.dart';
 import '../../models/models.dart';
 import '../../state/app_state.dart';
@@ -13,12 +14,17 @@ class AdminPanelScreen extends StatefulWidget {
   State<AdminPanelScreen> createState() => _AdminPanelScreenState();
 }
 
-class _AdminPanelScreenState extends State<AdminPanelScreen> {
+class _AdminPanelScreenState extends State<AdminPanelScreen>
+    with SingleTickerProviderStateMixin {
+  late TabController _tabs;
   late TextEditingController _rulesCtrl;
+  final _deptCtrl = TextEditingController();
+  static const _uuid = Uuid();
 
   @override
   void initState() {
     super.initState();
+    _tabs = TabController(length: 4, vsync: this);
     _rulesCtrl = TextEditingController(
       text: context.read<AppState>().platformRules,
     );
@@ -26,24 +32,248 @@ class _AdminPanelScreenState extends State<AdminPanelScreen> {
 
   @override
   void dispose() {
+    _tabs.dispose();
     _rulesCtrl.dispose();
+    _deptCtrl.dispose();
     super.dispose();
+  }
+
+  void _editSubAdminDialog(AppState state, AppUser u) {
+    var enabled = u.isSubAdmin;
+    var perms = u.subAdminPermissions;
+    showDialog(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setDlg) => AlertDialog(
+          title: Text('Köməkçi Admin: ${u.fullName}'),
+          content: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                SwitchListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: const Text('Köməkçi Admin aktivdir',
+                      style: TextStyle(fontWeight: FontWeight.w700)),
+                  value: enabled,
+                  onChanged: (v) => setDlg(() => enabled = v),
+                ),
+                if (enabled) ...[
+                  const Divider(),
+                  CheckboxListTile(
+                    dense: true,
+                    contentPadding: EdgeInsets.zero,
+                    title: const Text('Otaqları redaktə / silmə'),
+                    value: perms.manageRooms,
+                    onChanged: (v) => setDlg(
+                        () => perms = perms.copyWith(manageRooms: v ?? false)),
+                  ),
+                  CheckboxListTile(
+                    dense: true,
+                    contentPadding: EdgeInsets.zero,
+                    title: const Text('Elanları idarəetmə'),
+                    value: perms.manageAnnouncements,
+                    onChanged: (v) => setDlg(() => perms =
+                        perms.copyWith(manageAnnouncements: v ?? false)),
+                  ),
+                  CheckboxListTile(
+                    dense: true,
+                    contentPadding: EdgeInsets.zero,
+                    title: const Text('Cədvəlləri manual redaktə'),
+                    value: perms.manageSchedules,
+                    onChanged: (v) => setDlg(() =>
+                        perms = perms.copyWith(manageSchedules: v ?? false)),
+                  ),
+                  CheckboxListTile(
+                    dense: true,
+                    contentPadding: EdgeInsets.zero,
+                    title: const Text('Giriş sorğuları / üzv idarəetmə'),
+                    value: perms.manageMembers,
+                    onChanged: (v) => setDlg(() =>
+                        perms = perms.copyWith(manageMembers: v ?? false)),
+                  ),
+                  CheckboxListTile(
+                    dense: true,
+                    contentPadding: EdgeInsets.zero,
+                    title: const Text('Şöbə / kateqoriya idarəetmə'),
+                    value: perms.manageDepartments,
+                    onChanged: (v) => setDlg(() =>
+                        perms = perms.copyWith(manageDepartments: v ?? false)),
+                  ),
+                  CheckboxListTile(
+                    dense: true,
+                    contentPadding: EdgeInsets.zero,
+                    title: const Text('Avatar kitabxanası idarəetmə'),
+                    value: perms.manageAvatars,
+                    onChanged: (v) => setDlg(() =>
+                        perms = perms.copyWith(manageAvatars: v ?? false)),
+                  ),
+                  CheckboxListTile(
+                    dense: true,
+                    contentPadding: EdgeInsets.zero,
+                    title: const Text('İstifadəçi bloklama'),
+                    value: perms.blockUsers,
+                    onChanged: (v) => setDlg(
+                        () => perms = perms.copyWith(blockUsers: v ?? false)),
+                  ),
+                ],
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx),
+              child: const Text('Ləğv et'),
+            ),
+            ElevatedButton(
+              onPressed: () {
+                state.adminSetSubAdmin(
+                  userId: u.id,
+                  enabled: enabled,
+                  permissions: perms,
+                );
+                Navigator.pop(ctx);
+                ScaffoldMessenger.of(context).showSnackBar(
+                  SnackBar(
+                    content: Text(enabled
+                        ? '${u.fullName} üçün köməkçi admin hüquqları yeniləndi.'
+                        : '${u.fullName} köməkçi adminlikdən çıxarıldı.'),
+                  ),
+                );
+              },
+              style: ElevatedButton.styleFrom(minimumSize: const Size(110, 42)),
+              child: const Text('Yadda saxla'),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  void _addAvatarDialog(AppState state) {
+    final labelCtrl = TextEditingController();
+    const iconOptions = [
+      'emergency',
+      'therapy',
+      'cardiology',
+      'pediatrics',
+      'dermatology',
+      'doctor',
+      'nurse',
+      'lab',
+      'pharmacy',
+      'pulse',
+      'vaccine',
+      'shield',
+    ];
+    const colorOptions = [
+      [0xFF2F80ED, 0xFFE3EEFD],
+      [0xFF0D9488, 0xFFE6F7F5],
+      [0xFFE53935, 0xFFFDECEC],
+      [0xFF7C3AED, 0xFFF3E8FF],
+      [0xFFD97706, 0xFFFEF3C7],
+      [0xFF1E3A70, 0xFFE4ECF9],
+    ];
+    var iconKey = iconOptions.first;
+    var colorIdx = 0;
+
+    showDialog(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setDlg) => AlertDialog(
+          title: const Text('Yeni Tibbi Avatar əlavə et'),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              TextField(
+                controller: labelCtrl,
+                decoration: const InputDecoration(labelText: 'Avatar adı'),
+              ),
+              const SizedBox(height: 12),
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: iconOptions.map((k) {
+                  final active = k == iconKey;
+                  return InkWell(
+                    onTap: () => setDlg(() => iconKey = k),
+                    child: Container(
+                      padding: const EdgeInsets.all(8),
+                      decoration: BoxDecoration(
+                        borderRadius: BorderRadius.circular(10),
+                        color: active
+                            ? AppColors.teal.withValues(alpha: 0.2)
+                            : Colors.transparent,
+                        border: Border.all(
+                          color: active ? AppColors.teal : Colors.grey.shade300,
+                        ),
+                      ),
+                      child: Icon(medicalIconData(k), size: 22),
+                    ),
+                  );
+                }).toList(),
+              ),
+              const SizedBox(height: 12),
+              Row(
+                mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+                children: List.generate(colorOptions.length, (i) {
+                  final active = i == colorIdx;
+                  return InkWell(
+                    onTap: () => setDlg(() => colorIdx = i),
+                    child: Container(
+                      width: 28,
+                      height: 28,
+                      decoration: BoxDecoration(
+                        color: Color(colorOptions[i][0]),
+                        shape: BoxShape.circle,
+                        border: active
+                            ? Border.all(color: Colors.black, width: 2.5)
+                            : null,
+                      ),
+                    ),
+                  );
+                }),
+              ),
+            ],
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx),
+              child: const Text('Ləğv et'),
+            ),
+            ElevatedButton(
+              onPressed: () {
+                if (labelCtrl.text.trim().isEmpty) return;
+                state.adminAddAvatar(
+                  MedicalAvatar(
+                    id: 'av_${_uuid.v4().substring(0, 6)}',
+                    label: labelCtrl.text.trim(),
+                    iconKey: iconKey,
+                    colorValue: colorOptions[colorIdx][0],
+                    bgValue: colorOptions[colorIdx][1],
+                  ),
+                );
+                Navigator.pop(ctx);
+              },
+              style: ElevatedButton.styleFrom(minimumSize: const Size(100, 42)),
+              child: const Text('Əlavə et'),
+            ),
+          ],
+        ),
+      ),
+    );
   }
 
   @override
   Widget build(BuildContext context) {
     final state = context.watch<AppState>();
-    if (!state.isCurrentAdmin) {
+    if (!state.hasAnyAdminAccess) {
       return Scaffold(
         appBar: AppBar(title: const Text('Admin Paneli')),
         body: const Center(
-          child: Text('Bu bölməyə yalnız Admin daxil ola bilər.'),
+          child: Text('Bu bölməyə yalnız səlahiyyətli admin daxil ola bilər.'),
         ),
       );
     }
-
-    final rooms = state.allRooms;
-    final users = state.allUsers;
 
     return Scaffold(
       appBar: AppBar(
@@ -51,276 +281,370 @@ class _AdminPanelScreenState extends State<AdminPanelScreen> {
           icon: const Icon(Icons.arrow_back_rounded, color: AppColors.teal),
           onPressed: () => Navigator.of(context).pop(),
         ),
-        title: const Text('Admin Paneli'),
+        title: Text(state.isCurrentAdmin
+            ? state.tr('admin_panel')
+            : state.tr('sub_admin_panel')),
+        bottom: TabBar(
+          controller: _tabs,
+          isScrollable: true,
+          labelColor: AppColors.teal,
+          indicatorColor: AppColors.teal,
+          tabs: const [
+            Tab(text: 'Otaqlar'),
+            Tab(text: 'İstifadəçilər'),
+            Tab(text: 'Şöbələr'),
+            Tab(text: 'Avatar & Qaydalar'),
+          ],
+        ),
       ),
-      body: ListView(
-        padding: const EdgeInsets.fromLTRB(16, 8, 16, 28),
+      body: TabBarView(
+        controller: _tabs,
         children: [
-          // Bütün Otaqlar Card matching mockup photo-20261231-065055-778ab8.png
-          Container(
-            padding: const EdgeInsets.all(16),
-            decoration: BoxDecoration(
-              color: context.cardBg,
-              borderRadius: BorderRadius.circular(20),
-              border: Border.all(color: context.softBorder),
-            ),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  'Bütün Otaqlar',
-                  style: TextStyle(
-                    fontSize: 18,
-                    fontWeight: FontWeight.w800,
-                    color: context.primaryText,
-                  ),
-                ),
-                const SizedBox(height: 4),
-                Text(
-                  'İstənilən otağa xəbərdarlıqsız (görünməz) daxil olmaq üçün toxunun.',
-                  style: TextStyle(fontSize: 12, color: context.mutedText),
-                ),
-                const SizedBox(height: 12),
-                ...rooms.map((r) {
-                  final badgeBg = r.roomType == RoomType.publicRoom
-                      ? AppColors.teal
-                      : r.roomType == RoomType.passwordRoom
-                          ? AppColors.amber
-                          : AppColors.purple;
-                  return Container(
-                    margin: const EdgeInsets.only(bottom: 10),
-                    decoration: BoxDecoration(
-                      color: context.isDark
-                          ? const Color(0xFF141D2E)
-                          : const Color(0xFFFDFEFE),
-                      borderRadius: BorderRadius.circular(14),
-                      border: Border.all(color: context.softBorder),
-                    ),
-                    child: ListTile(
-                      onTap: () {
-                        final inspected =
-                            state.adminInspectRoomInvisibly(r.id);
-                        if (inspected != null) {
-                          Navigator.of(context).push(
-                            MaterialPageRoute(
-                              builder: (_) => RoomDetailScreen(
-                                roomId: inspected.id,
-                                isInvisibleAdmin: true,
-                              ),
-                            ),
-                          );
-                        }
-                      },
-                      title: Text(
-                        r.name,
-                        style: const TextStyle(fontWeight: FontWeight.w700),
-                      ),
-                      subtitle: Text(
-                        '${r.memberIds.length} iştirakçı • ${r.hospitalName}',
-                        style:
-                            TextStyle(fontSize: 12, color: context.mutedText),
-                      ),
-                      trailing: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          StatusPill(
-                            text: r.roomType.adminBadge,
-                            bgColor: badgeBg,
-                            textColor: Colors.white,
-                          ),
-                          if (r.roomType == RoomType.passwordRoom) ...[
-                            const SizedBox(width: 6),
-                            const Icon(Icons.lock_rounded,
-                                color: AppColors.amber, size: 18),
-                          ],
-                          if (r.roomType == RoomType.inviteOnly) ...[
-                            const SizedBox(width: 6),
-                            const Icon(Icons.shield_outlined,
-                                color: AppColors.purple, size: 18),
-                          ],
-                        ],
-                      ),
-                    ),
-                  );
-                }),
-              ],
-            ),
-          ),
-          const SizedBox(height: 16),
+          _buildRoomsTab(context, state),
+          _buildUsersTab(context, state),
+          _buildDepartmentsTab(context, state),
+          _buildAvatarsAndRulesTab(context, state),
+        ],
+      ),
+    );
+  }
 
-          // İstifadəçilər Card matching mockup with Block/Unblock controls
-          Container(
-            padding: const EdgeInsets.all(16),
+  Widget _buildRoomsTab(BuildContext context, AppState state) {
+    return ListView(
+      padding: const EdgeInsets.all(16),
+      children: [
+        ...state.allRooms.map((r) {
+          final badgeBg = r.roomType == RoomType.publicRoom
+              ? AppColors.teal
+              : r.roomType == RoomType.passwordRoom
+                  ? AppColors.amber
+                  : AppColors.purple;
+          return Container(
+            margin: const EdgeInsets.only(bottom: 10),
             decoration: BoxDecoration(
               color: context.cardBg,
-              borderRadius: BorderRadius.circular(20),
+              borderRadius: BorderRadius.circular(14),
               border: Border.all(color: context.softBorder),
             ),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  'İstifadəçilər',
-                  style: TextStyle(
-                    fontSize: 18,
-                    fontWeight: FontWeight.w800,
-                    color: context.primaryText,
+            child: ListTile(
+              onTap: () => Navigator.of(context).push(
+                MaterialPageRoute(
+                  builder: (_) => RoomDetailScreen(
+                    roomId: r.id,
+                    isInvisibleAdmin: state.isCurrentAdmin,
                   ),
                 ),
-                const SizedBox(height: 10),
-                ...users.map((u) {
-                  return Padding(
-                    padding: const EdgeInsets.only(bottom: 10),
-                    child: Row(
+              ),
+              leading: RoomIconTile(
+                iconKey: r.iconKey,
+                size: 40,
+                avatar: state.avatarById(r.avatarId),
+              ),
+              title: Text(r.name,
+                  style: const TextStyle(fontWeight: FontWeight.w700)),
+              subtitle: Text('${r.memberIds.length} üzv • ${r.category}'),
+              trailing: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  StatusPill(
+                    text: r.roomType.adminBadge,
+                    bgColor: badgeBg,
+                    textColor: Colors.white,
+                  ),
+                  if (state.canManageRooms)
+                    IconButton(
+                      icon: const Icon(Icons.delete_outline,
+                          color: AppColors.red, size: 20),
+                      onPressed: () => state.deleteRoom(r.id),
+                    ),
+                ],
+              ),
+            ),
+          );
+        }),
+      ],
+    );
+  }
+
+  Widget _buildUsersTab(BuildContext context, AppState state) {
+    return ListView(
+      padding: const EdgeInsets.all(16),
+      children: state.allUsers.map((u) {
+        return Container(
+          margin: const EdgeInsets.only(bottom: 10),
+          padding: const EdgeInsets.all(12),
+          decoration: BoxDecoration(
+            color: context.cardBg,
+            borderRadius: BorderRadius.circular(14),
+            border: Border.all(color: context.softBorder),
+          ),
+          child: Row(
+            children: [
+              AvatarBadge(
+                initials: u.initials,
+                size: 42,
+                avatar: state.avatarById(u.avatarId),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Wrap(
+                      spacing: 6,
+                      crossAxisAlignment: WrapCrossAlignment.center,
                       children: [
-                        AvatarBadge(
-                          initials: u.initials,
-                          size: 44,
-                          bgColor: u.isBlocked
-                              ? AppColors.red
-                              : u.isAdmin
-                                  ? AppColors.teal
-                                  : const Color(0xFF475569),
-                        ),
-                        const SizedBox(width: 12),
-                        Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Row(
-                                children: [
-                                  Flexible(
-                                    child: Text(
-                                      u.fullName,
-                                      style: const TextStyle(
-                                        fontWeight: FontWeight.w700,
-                                        fontSize: 14.5,
-                                      ),
-                                    ),
-                                  ),
-                                  if (u.isAdmin) ...[
-                                    const SizedBox(width: 6),
-                                    const StatusPill(
-                                      text: 'Admin',
-                                      bgColor: AppColors.tealSurface,
-                                      textColor: AppColors.teal,
-                                    ),
-                                  ],
-                                  if (u.isBlocked) ...[
-                                    const SizedBox(width: 6),
-                                    const StatusPill(
-                                      text: 'Bloklanıb',
-                                      bgColor: AppColors.redSoft,
-                                      textColor: AppColors.red,
-                                    ),
-                                  ],
-                                ],
-                              ),
-                              if (u.email.isNotEmpty)
-                                Text(
-                                  u.email,
-                                  style: TextStyle(
-                                    fontSize: 12,
-                                    color: context.mutedText,
-                                  ),
-                                ),
-                              if (u.phone.isNotEmpty)
-                                Text(
-                                  u.phone,
-                                  style: TextStyle(
-                                    fontSize: 12,
-                                    color: context.mutedText,
-                                  ),
-                                ),
-                            ],
+                        Text(u.fullName,
+                            style:
+                                const TextStyle(fontWeight: FontWeight.w700)),
+                        if (u.isAdmin)
+                          const StatusPill(
+                            text: 'Baş Admin',
+                            bgColor: AppColors.tealSurface,
+                            textColor: AppColors.teal,
                           ),
-                        ),
-                        if (!u.isAdmin)
-                          TextButton(
-                            onPressed: () {
-                              state.adminToggleBlockUser(u.id);
-                              ScaffoldMessenger.of(context).showSnackBar(
-                                SnackBar(
-                                  content: Text(
-                                    u.isBlocked
-                                        ? '${u.fullName} blokdan çıxarıldı.'
-                                        : '${u.fullName} bloklandı.',
-                                  ),
-                                ),
-                              );
-                            },
-                            child: Text(
-                              u.isBlocked ? 'Aktiv et' : 'Blokla',
-                              style: TextStyle(
-                                color: u.isBlocked
-                                    ? AppColors.green
-                                    : AppColors.red,
-                                fontWeight: FontWeight.w700,
-                              ),
-                            ),
+                        if (u.isSubAdmin)
+                          const StatusPill(
+                            text: 'Köməkçi Admin',
+                            bgColor: AppColors.purpleSoft,
+                            textColor: AppColors.purple,
+                          ),
+                        if (u.isBlocked)
+                          const StatusPill(
+                            text: 'Bloklanıb',
+                            bgColor: AppColors.redSoft,
+                            textColor: AppColors.red,
                           ),
                       ],
                     ),
-                  );
-                }),
+                    Text(
+                      '${u.specialty}${u.email.isNotEmpty ? ' • ${u.email}' : ''}',
+                      style: TextStyle(fontSize: 12, color: context.mutedText),
+                    ),
+                  ],
+                ),
+              ),
+              if (!u.isAdmin) ...[
+                if (state.isCurrentAdmin)
+                  IconButton(
+                    tooltip: 'Köməkçi Admin hüquqları',
+                    icon: const Icon(Icons.admin_panel_settings_outlined,
+                        color: AppColors.purple),
+                    onPressed: () => _editSubAdminDialog(state, u),
+                  ),
+                if (state.canBlockUsers)
+                  TextButton(
+                    onPressed: () => state.adminToggleBlockUser(u.id),
+                    child: Text(
+                      u.isBlocked ? 'Aktiv et' : 'Blokla',
+                      style: TextStyle(
+                        color: u.isBlocked ? AppColors.green : AppColors.red,
+                        fontWeight: FontWeight.w700,
+                        fontSize: 12,
+                      ),
+                    ),
+                  ),
               ],
-            ),
+            ],
           ),
-          const SizedBox(height: 16),
+        );
+      }).toList(),
+    );
+  }
 
-          // Qaydalar İdarəetməsi (starts strictly empty until Admin writes rules!)
-          Container(
-            padding: const EdgeInsets.all(16),
+  Widget _buildDepartmentsTab(BuildContext context, AppState state) {
+    if (!state.canManageDepartments) {
+      return const Center(
+          child: Text('Şöbələri idarə etmək üçün icazəniz yoxdur.'));
+    }
+    return ListView(
+      padding: const EdgeInsets.all(16),
+      children: [
+        Row(
+          children: [
+            Expanded(
+              child: TextField(
+                controller: _deptCtrl,
+                decoration:
+                    const InputDecoration(hintText: 'Yeni şöbə / kateqoriya'),
+              ),
+            ),
+            const SizedBox(width: 8),
+            ElevatedButton(
+              onPressed: () {
+                if (_deptCtrl.text.trim().isEmpty) return;
+                state.adminAddDepartment(_deptCtrl.text);
+                _deptCtrl.clear();
+              },
+              style: ElevatedButton.styleFrom(
+                backgroundColor: AppColors.teal,
+                minimumSize: const Size(84, 48),
+              ),
+              child: const Text('Əlavə'),
+            ),
+          ],
+        ),
+        const SizedBox(height: 14),
+        ...state.departments.map((dep) {
+          return Container(
+            margin: const EdgeInsets.only(bottom: 8),
             decoration: BoxDecoration(
               color: context.cardBg,
-              borderRadius: BorderRadius.circular(20),
+              borderRadius: BorderRadius.circular(14),
               border: Border.all(color: context.softBorder),
             ),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  'Qaydalar İdarəetməsi',
-                  style: TextStyle(
-                    fontSize: 18,
-                    fontWeight: FontWeight.w800,
-                    color: context.primaryText,
+            child: ListTile(
+              title: Text(dep,
+                  style: const TextStyle(fontWeight: FontWeight.w600)),
+              trailing: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  IconButton(
+                    icon: const Icon(Icons.edit_outlined, size: 20),
+                    onPressed: () {
+                      final ctrl = TextEditingController(text: dep);
+                      showDialog(
+                        context: context,
+                        builder: (ctx) => AlertDialog(
+                          title: const Text('Şöbə adını dəyiş'),
+                          content: TextField(controller: ctrl),
+                          actions: [
+                            TextButton(
+                              onPressed: () => Navigator.pop(ctx),
+                              child: const Text('Ləğv et'),
+                            ),
+                            ElevatedButton(
+                              onPressed: () {
+                                state.adminRenameDepartment(dep, ctrl.text);
+                                Navigator.pop(ctx);
+                              },
+                              style: ElevatedButton.styleFrom(
+                                  minimumSize: const Size(100, 42)),
+                              child: const Text('Yadda saxla'),
+                            ),
+                          ],
+                        ),
+                      );
+                    },
                   ),
-                ),
-                const SizedBox(height: 4),
-                Text(
-                  'Sistemdə ilkin olaraq boşdur. Yazdığınız qaydalar bütün istifadəçilərə göstəriləcək.',
-                  style: TextStyle(fontSize: 12, color: context.mutedText),
-                ),
-                const SizedBox(height: 10),
-                TextField(
-                  controller: _rulesCtrl,
-                  maxLines: 5,
-                  decoration: const InputDecoration(
-                    hintText: 'Platforma qaydalarını buraya yazın...',
+                  IconButton(
+                    icon: const Icon(Icons.delete_outline,
+                        color: AppColors.red, size: 20),
+                    onPressed: () => state.adminDeleteDepartment(dep),
                   ),
+                ],
+              ),
+            ),
+          );
+        }),
+      ],
+    );
+  }
+
+  Widget _buildAvatarsAndRulesTab(BuildContext context, AppState state) {
+    return ListView(
+      padding: const EdgeInsets.all(16),
+      children: [
+        if (state.canManageAvatars) ...[
+          Row(
+            children: [
+              const Expanded(
+                child: Text(
+                  'Vahid Tibbi Avatar Kitabxanası',
+                  style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800),
                 ),
-                const SizedBox(height: 10),
-                ElevatedButton.icon(
-                  onPressed: () {
-                    state.adminUpdatePlatformRules(_rulesCtrl.text);
-                    ScaffoldMessenger.of(context).showSnackBar(
-                      const SnackBar(
-                        content: Text('Qaydalar yadda saxlanıldı.'),
+              ),
+              ElevatedButton.icon(
+                onPressed: () => _addAvatarDialog(state),
+                icon: const Icon(Icons.add, size: 17),
+                label: const Text('Əlavə et', style: TextStyle(fontSize: 12)),
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: AppColors.teal,
+                  minimumSize: const Size(0, 38),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 10),
+          GridView.builder(
+            shrinkWrap: true,
+            physics: const NeverScrollableScrollPhysics(),
+            gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+              crossAxisCount: 3,
+              mainAxisSpacing: 8,
+              crossAxisSpacing: 8,
+              childAspectRatio: 1,
+            ),
+            itemCount: state.avatarLibrary.length,
+            itemBuilder: (_, idx) {
+              final av = state.avatarLibrary[idx];
+              return Container(
+                padding: const EdgeInsets.all(6),
+                decoration: BoxDecoration(
+                  color: context.cardBg,
+                  borderRadius: BorderRadius.circular(14),
+                  border: Border.all(color: context.softBorder),
+                ),
+                child: Stack(
+                  children: [
+                    Center(
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          AvatarBadge(initials: '', size: 42, avatar: av),
+                          const SizedBox(height: 4),
+                          Text(
+                            av.label,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(fontSize: 11),
+                          ),
+                        ],
                       ),
-                    );
-                  },
-                  icon: const Icon(Icons.save_rounded),
-                  label: const Text('Qaydaları yadda saxla'),
-                  style: ElevatedButton.styleFrom(
-                    backgroundColor: AppColors.teal,
-                  ),
+                    ),
+                    Positioned(
+                      right: -6,
+                      top: -6,
+                      child: IconButton(
+                        icon: const Icon(Icons.close_rounded,
+                            size: 16, color: AppColors.red),
+                        onPressed: () => state.adminDeleteAvatar(av.id),
+                      ),
+                    ),
+                  ],
                 ),
-              ],
+              );
+            },
+          ),
+          const SizedBox(height: 22),
+        ],
+        if (state.isCurrentAdmin) ...[
+          const Text(
+            'Qaydalar İdarəetməsi',
+            style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800),
+          ),
+          const SizedBox(height: 6),
+          TextField(
+            controller: _rulesCtrl,
+            maxLines: 5,
+            decoration: const InputDecoration(
+              hintText: 'Platforma qaydalarını buraya yazın...',
             ),
           ),
+          const SizedBox(height: 10),
+          ElevatedButton.icon(
+            onPressed: () {
+              state.adminUpdatePlatformRules(_rulesCtrl.text);
+              ScaffoldMessenger.of(context).showSnackBar(
+                const SnackBar(content: Text('Qaydalar yadda saxlanıldı.')),
+              );
+            },
+            icon: const Icon(Icons.save_rounded),
+            label: const Text('Qaydaları yadda saxla'),
+            style: ElevatedButton.styleFrom(backgroundColor: AppColors.teal),
+          ),
         ],
-      ),
+      ],
     );
   }
 }

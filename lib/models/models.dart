@@ -23,8 +23,6 @@ extension RoomTypeX on RoomType {
     }
   }
 
-  String get keyName => name;
-
   static RoomType fromString(String? value) {
     return RoomType.values.firstWhere(
       (e) => e.name == value,
@@ -46,6 +44,142 @@ extension ShiftKindX on ShiftKind {
   }
 }
 
+/// 3-category private messaging privacy setting per user.
+enum MessagePrivacy { everyone, sharedRoomsOnly, nobody }
+
+extension MessagePrivacyX on MessagePrivacy {
+  String get label {
+    switch (this) {
+      case MessagePrivacy.everyone:
+        return 'Hər kəsdən qəbul et';
+      case MessagePrivacy.sharedRoomsOnly:
+        return 'Yalnız birgə otaqlarda olduğu şəxslərdən';
+      case MessagePrivacy.nobody:
+        return 'Heç kəsdən qəbul etmə';
+    }
+  }
+
+  static MessagePrivacy fromString(String? value) {
+    return MessagePrivacy.values.firstWhere(
+      (e) => e.name == value,
+      orElse: () => MessagePrivacy.everyone,
+    );
+  }
+}
+
+/// Customizable Assistant Admin (Köməkçi Admin) permissions controlled by Head Admin.
+class SubAdminPermissions {
+  final bool manageRooms;
+  final bool manageAnnouncements;
+  final bool manageSchedules;
+  final bool manageMembers;
+  final bool manageDepartments;
+  final bool manageAvatars;
+  final bool blockUsers;
+
+  const SubAdminPermissions({
+    this.manageRooms = false,
+    this.manageAnnouncements = false,
+    this.manageSchedules = false,
+    this.manageMembers = false,
+    this.manageDepartments = false,
+    this.manageAvatars = false,
+    this.blockUsers = false,
+  });
+
+  bool get hasAny =>
+      manageRooms ||
+      manageAnnouncements ||
+      manageSchedules ||
+      manageMembers ||
+      manageDepartments ||
+      manageAvatars ||
+      blockUsers;
+
+  SubAdminPermissions copyWith({
+    bool? manageRooms,
+    bool? manageAnnouncements,
+    bool? manageSchedules,
+    bool? manageMembers,
+    bool? manageDepartments,
+    bool? manageAvatars,
+    bool? blockUsers,
+  }) =>
+      SubAdminPermissions(
+        manageRooms: manageRooms ?? this.manageRooms,
+        manageAnnouncements: manageAnnouncements ?? this.manageAnnouncements,
+        manageSchedules: manageSchedules ?? this.manageSchedules,
+        manageMembers: manageMembers ?? this.manageMembers,
+        manageDepartments: manageDepartments ?? this.manageDepartments,
+        manageAvatars: manageAvatars ?? this.manageAvatars,
+        blockUsers: blockUsers ?? this.blockUsers,
+      );
+
+  Map<String, dynamic> toJson() => {
+        'manageRooms': manageRooms,
+        'manageAnnouncements': manageAnnouncements,
+        'manageSchedules': manageSchedules,
+        'manageMembers': manageMembers,
+        'manageDepartments': manageDepartments,
+        'manageAvatars': manageAvatars,
+        'blockUsers': blockUsers,
+      };
+
+  factory SubAdminPermissions.fromJson(Map<String, dynamic>? j) {
+    if (j == null) return const SubAdminPermissions();
+    return SubAdminPermissions(
+      manageRooms: j['manageRooms'] as bool? ?? false,
+      manageAnnouncements: j['manageAnnouncements'] as bool? ?? false,
+      manageSchedules: j['manageSchedules'] as bool? ?? false,
+      manageMembers: j['manageMembers'] as bool? ?? false,
+      manageDepartments: j['manageDepartments'] as bool? ?? false,
+      manageAvatars: j['manageAvatars'] as bool? ?? false,
+      blockUsers: j['blockUsers'] as bool? ?? false,
+    );
+  }
+}
+
+/// Unified Medical Avatar Library entry for both user profiles and rooms.
+class MedicalAvatar {
+  final String id;
+  final String label;
+  final String iconKey; // maps to crisp vector Material icon
+  final int colorValue; // primary foreground ARGB
+  final int bgValue; // soft background ARGB
+  final bool forRooms;
+  final bool forProfiles;
+
+  const MedicalAvatar({
+    required this.id,
+    required this.label,
+    required this.iconKey,
+    required this.colorValue,
+    required this.bgValue,
+    this.forRooms = true,
+    this.forProfiles = true,
+  });
+
+  Map<String, dynamic> toJson() => {
+        'id': id,
+        'label': label,
+        'iconKey': iconKey,
+        'colorValue': colorValue,
+        'bgValue': bgValue,
+        'forRooms': forRooms,
+        'forProfiles': forProfiles,
+      };
+
+  factory MedicalAvatar.fromJson(Map<String, dynamic> j) => MedicalAvatar(
+        id: j['id'] as String,
+        label: j['label'] as String? ?? 'Avatar',
+        iconKey: j['iconKey'] as String? ?? 'medical',
+        colorValue: j['colorValue'] as int? ?? 0xFF2F80ED,
+        bgValue: j['bgValue'] as int? ?? 0xFFE3EEFD,
+        forRooms: j['forRooms'] as bool? ?? true,
+        forProfiles: j['forProfiles'] as bool? ?? true,
+      );
+}
+
 class AppUser {
   final String id;
   final String firstName;
@@ -56,9 +190,15 @@ class AppUser {
   final String phone;
   final String specialty;
   final String facility;
+  final String department;
+  final String? avatarId;
   final String passwordHash;
   final bool isBlocked;
-  final bool isAdmin;
+  final bool isAdmin; // Head Admin (strictly rufetmensimli196@gmail.com)
+  final bool isSubAdmin; // Customizable Assistant Admin
+  final SubAdminPermissions subAdminPermissions;
+  final MessagePrivacy messagePrivacy;
+  final List<String> blockedUserIds; // Personal block list for DMs & interactions
   final DateTime createdAt;
 
   const AppUser({
@@ -71,9 +211,15 @@ class AppUser {
     required this.phone,
     required this.specialty,
     required this.facility,
+    this.department = '',
+    this.avatarId,
     required this.passwordHash,
     this.isBlocked = false,
     this.isAdmin = false,
+    this.isSubAdmin = false,
+    this.subAdminPermissions = const SubAdminPermissions(),
+    this.messagePrivacy = MessagePrivacy.everyone,
+    this.blockedUserIds = const [],
     required this.createdAt,
   });
 
@@ -86,6 +232,8 @@ class AppUser {
     return out.isEmpty ? 'İ' : out;
   }
 
+  bool get hasAnyAdminAccess => isAdmin || (isSubAdmin && subAdminPermissions.hasAny);
+
   AppUser copyWith({
     String? firstName,
     String? lastName,
@@ -95,9 +243,16 @@ class AppUser {
     String? phone,
     String? specialty,
     String? facility,
+    String? department,
+    String? avatarId,
+    bool clearAvatar = false,
     String? passwordHash,
     bool? isBlocked,
     bool? isAdmin,
+    bool? isSubAdmin,
+    SubAdminPermissions? subAdminPermissions,
+    MessagePrivacy? messagePrivacy,
+    List<String>? blockedUserIds,
   }) {
     return AppUser(
       id: id,
@@ -109,9 +264,15 @@ class AppUser {
       phone: phone ?? this.phone,
       specialty: specialty ?? this.specialty,
       facility: facility ?? this.facility,
+      department: department ?? this.department,
+      avatarId: clearAvatar ? null : (avatarId ?? this.avatarId),
       passwordHash: passwordHash ?? this.passwordHash,
       isBlocked: isBlocked ?? this.isBlocked,
       isAdmin: isAdmin ?? this.isAdmin,
+      isSubAdmin: isSubAdmin ?? this.isSubAdmin,
+      subAdminPermissions: subAdminPermissions ?? this.subAdminPermissions,
+      messagePrivacy: messagePrivacy ?? this.messagePrivacy,
+      blockedUserIds: blockedUserIds ?? this.blockedUserIds,
       createdAt: createdAt,
     );
   }
@@ -126,9 +287,15 @@ class AppUser {
         'phone': phone,
         'specialty': specialty,
         'facility': facility,
+        'department': department,
+        'avatarId': avatarId,
         'passwordHash': passwordHash,
         'isBlocked': isBlocked,
         'isAdmin': isAdmin,
+        'isSubAdmin': isSubAdmin,
+        'subAdminPermissions': subAdminPermissions.toJson(),
+        'messagePrivacy': messagePrivacy.name,
+        'blockedUserIds': blockedUserIds,
         'createdAt': createdAt.toIso8601String(),
       };
 
@@ -142,10 +309,20 @@ class AppUser {
         phone: j['phone'] as String? ?? '',
         specialty: j['specialty'] as String? ?? 'Digər',
         facility: j['facility'] as String? ?? '',
+        department: j['department'] as String? ?? '',
+        avatarId: j['avatarId'] as String?,
         passwordHash: j['passwordHash'] as String? ?? '',
         isBlocked: j['isBlocked'] as bool? ?? false,
         isAdmin: j['isAdmin'] as bool? ?? false,
-        createdAt: DateTime.tryParse(j['createdAt'] as String? ?? '') ?? DateTime.now(),
+        isSubAdmin: j['isSubAdmin'] as bool? ?? false,
+        subAdminPermissions: SubAdminPermissions.fromJson(
+          j['subAdminPermissions'] as Map<String, dynamic>?,
+        ),
+        messagePrivacy:
+            MessagePrivacyX.fromString(j['messagePrivacy'] as String?),
+        blockedUserIds: List<String>.from(j['blockedUserIds'] as List? ?? []),
+        createdAt:
+            DateTime.tryParse(j['createdAt'] as String? ?? '') ?? DateTime.now(),
       );
 }
 
@@ -162,6 +339,7 @@ class Room {
   final String? passwordHash;
   final bool postToAnnouncements;
   final String iconKey;
+  final String? avatarId;
   final String ownerId;
   final List<String> memberIds;
   final List<String> moderatorIds;
@@ -181,6 +359,7 @@ class Room {
     this.passwordHash,
     this.postToAnnouncements = true,
     this.iconKey = 'medical',
+    this.avatarId,
     required this.ownerId,
     required this.memberIds,
     this.moderatorIds = const [],
@@ -204,6 +383,7 @@ class Room {
     bool clearPassword = false,
     bool? postToAnnouncements,
     String? iconKey,
+    String? avatarId,
     List<String>? memberIds,
     List<String>? moderatorIds,
     List<String>? blockedUserIds,
@@ -221,6 +401,7 @@ class Room {
       passwordHash: clearPassword ? null : (passwordHash ?? this.passwordHash),
       postToAnnouncements: postToAnnouncements ?? this.postToAnnouncements,
       iconKey: iconKey ?? this.iconKey,
+      avatarId: avatarId ?? this.avatarId,
       ownerId: ownerId,
       memberIds: memberIds ?? this.memberIds,
       moderatorIds: moderatorIds ?? this.moderatorIds,
@@ -242,6 +423,7 @@ class Room {
         'passwordHash': passwordHash,
         'postToAnnouncements': postToAnnouncements,
         'iconKey': iconKey,
+        'avatarId': avatarId,
         'ownerId': ownerId,
         'memberIds': memberIds,
         'moderatorIds': moderatorIds,
@@ -262,11 +444,13 @@ class Room {
         passwordHash: j['passwordHash'] as String?,
         postToAnnouncements: j['postToAnnouncements'] as bool? ?? true,
         iconKey: j['iconKey'] as String? ?? 'medical',
+        avatarId: j['avatarId'] as String?,
         ownerId: j['ownerId'] as String,
         memberIds: List<String>.from(j['memberIds'] as List? ?? []),
         moderatorIds: List<String>.from(j['moderatorIds'] as List? ?? []),
         blockedUserIds: List<String>.from(j['blockedUserIds'] as List? ?? []),
-        createdAt: DateTime.tryParse(j['createdAt'] as String? ?? '') ?? DateTime.now(),
+        createdAt:
+            DateTime.tryParse(j['createdAt'] as String? ?? '') ?? DateTime.now(),
       );
 }
 
@@ -295,7 +479,8 @@ class AnnouncementComment {
         id: j['id'] as String,
         authorId: j['authorId'] as String,
         body: j['body'] as String,
-        createdAt: DateTime.tryParse(j['createdAt'] as String? ?? '') ?? DateTime.now(),
+        createdAt:
+            DateTime.tryParse(j['createdAt'] as String? ?? '') ?? DateTime.now(),
       );
 }
 
@@ -375,7 +560,8 @@ class Announcement {
         isMonthlySchedule: j['isMonthlySchedule'] as bool? ?? false,
         targetYear: j['targetYear'] as int?,
         targetMonth: j['targetMonth'] as int?,
-        createdAt: DateTime.tryParse(j['createdAt'] as String? ?? '') ?? DateTime.now(),
+        createdAt:
+            DateTime.tryParse(j['createdAt'] as String? ?? '') ?? DateTime.now(),
         updatedAt: j['updatedAt'] != null
             ? DateTime.tryParse(j['updatedAt'] as String)
             : null,
@@ -438,13 +624,14 @@ class MemberAvailability {
       );
 }
 
+/// Note: "Növbə başına nəfər" field has been intentionally removed per specification.
+/// Weekends (Sat/Sun) are automatically detected & populated by the system.
 class MonthlyScheduleConfig {
   final String roomId;
   final int year;
   final int month;
   final bool noSpecialDays;
   final List<int> specialDays;
-  final int staffPerShift;
   final int minRestDays;
   final bool isPublished;
   final DateTime? publishedAt;
@@ -455,7 +642,6 @@ class MonthlyScheduleConfig {
     required this.month,
     this.noSpecialDays = true,
     this.specialDays = const [],
-    this.staffPerShift = 1,
     this.minRestDays = 1,
     this.isPublished = false,
     this.publishedAt,
@@ -466,7 +652,6 @@ class MonthlyScheduleConfig {
   MonthlyScheduleConfig copyWith({
     bool? noSpecialDays,
     List<int>? specialDays,
-    int? staffPerShift,
     int? minRestDays,
     bool? isPublished,
     DateTime? publishedAt,
@@ -477,7 +662,6 @@ class MonthlyScheduleConfig {
         month: month,
         noSpecialDays: noSpecialDays ?? this.noSpecialDays,
         specialDays: specialDays ?? this.specialDays,
-        staffPerShift: staffPerShift ?? this.staffPerShift,
         minRestDays: minRestDays ?? this.minRestDays,
         isPublished: isPublished ?? this.isPublished,
         publishedAt: publishedAt ?? this.publishedAt,
@@ -489,7 +673,6 @@ class MonthlyScheduleConfig {
         'month': month,
         'noSpecialDays': noSpecialDays,
         'specialDays': specialDays,
-        'staffPerShift': staffPerShift,
         'minRestDays': minRestDays,
         'isPublished': isPublished,
         'publishedAt': publishedAt?.toIso8601String(),
@@ -502,7 +685,6 @@ class MonthlyScheduleConfig {
         month: j['month'] as int,
         noSpecialDays: j['noSpecialDays'] as bool? ?? true,
         specialDays: List<int>.from(j['specialDays'] as List? ?? []),
-        staffPerShift: j['staffPerShift'] as int? ?? 1,
         minRestDays: j['minRestDays'] as int? ?? 1,
         isPublished: j['isPublished'] as bool? ?? false,
         publishedAt: j['publishedAt'] != null
@@ -545,7 +727,8 @@ class ShiftAssignment {
   });
 
   DateTime get date => DateTime(year, month, day);
-
+  bool get isSaturday => date.weekday == DateTime.saturday;
+  bool get isSunday => date.weekday == DateTime.sunday;
   bool get isEmpty => userId == null;
 
   ShiftAssignment copyWith({
@@ -618,7 +801,7 @@ class AbsenceAlert {
   final String absentUserId;
   final List<String> comingUserIds;
   final List<String> notComingUserIds;
-  final Map<String, String> userResponses; // userId -> 'accepted' | 'declined'
+  final Map<String, String> userResponses;
   final String? filledByUserId;
   final DateTime createdAt;
 
@@ -687,7 +870,8 @@ class AbsenceAlert {
         notComingUserIds: List<String>.from(j['notComingUserIds'] as List? ?? []),
         userResponses: Map<String, String>.from(j['userResponses'] as Map? ?? {}),
         filledByUserId: j['filledByUserId'] as String?,
-        createdAt: DateTime.tryParse(j['createdAt'] as String? ?? '') ?? DateTime.now(),
+        createdAt:
+            DateTime.tryParse(j['createdAt'] as String? ?? '') ?? DateTime.now(),
       );
 }
 
@@ -747,7 +931,8 @@ class SwapRequest {
           (e) => e.name == j['status'],
           orElse: () => SwapStatus.pending,
         ),
-        createdAt: DateTime.tryParse(j['createdAt'] as String? ?? '') ?? DateTime.now(),
+        createdAt:
+            DateTime.tryParse(j['createdAt'] as String? ?? '') ?? DateTime.now(),
       );
 }
 
@@ -797,7 +982,105 @@ class RoomInvite {
           (e) => e.name == j['status'],
           orElse: () => InviteStatus.pending,
         ),
-        createdAt: DateTime.tryParse(j['createdAt'] as String? ?? '') ?? DateTime.now(),
+        createdAt:
+            DateTime.tryParse(j['createdAt'] as String? ?? '') ?? DateTime.now(),
+      );
+}
+
+/// Access request sent by a user to join a room (approved by owner/sub-admin).
+class RoomJoinRequest {
+  final String id;
+  final String roomId;
+  final String userId;
+  final String note;
+  final InviteStatus status;
+  final DateTime createdAt;
+
+  const RoomJoinRequest({
+    required this.id,
+    required this.roomId,
+    required this.userId,
+    this.note = '',
+    this.status = InviteStatus.pending,
+    required this.createdAt,
+  });
+
+  RoomJoinRequest copyWith({InviteStatus? status}) => RoomJoinRequest(
+        id: id,
+        roomId: roomId,
+        userId: userId,
+        note: note,
+        status: status ?? this.status,
+        createdAt: createdAt,
+      );
+
+  Map<String, dynamic> toJson() => {
+        'id': id,
+        'roomId': roomId,
+        'userId': userId,
+        'note': note,
+        'status': status.name,
+        'createdAt': createdAt.toIso8601String(),
+      };
+
+  factory RoomJoinRequest.fromJson(Map<String, dynamic> j) => RoomJoinRequest(
+        id: j['id'] as String,
+        roomId: j['roomId'] as String,
+        userId: j['userId'] as String,
+        note: j['note'] as String? ?? '',
+        status: InviteStatus.values.firstWhere(
+          (e) => e.name == j['status'],
+          orElse: () => InviteStatus.pending,
+        ),
+        createdAt:
+            DateTime.tryParse(j['createdAt'] as String? ?? '') ?? DateTime.now(),
+      );
+}
+
+/// Private 1-on-1 direct message between users.
+class DirectMessage {
+  final String id;
+  final String fromUserId;
+  final String toUserId;
+  final String body;
+  final bool isRead;
+  final DateTime createdAt;
+
+  const DirectMessage({
+    required this.id,
+    required this.fromUserId,
+    required this.toUserId,
+    required this.body,
+    this.isRead = false,
+    required this.createdAt,
+  });
+
+  DirectMessage copyWith({bool? isRead}) => DirectMessage(
+        id: id,
+        fromUserId: fromUserId,
+        toUserId: toUserId,
+        body: body,
+        isRead: isRead ?? this.isRead,
+        createdAt: createdAt,
+      );
+
+  Map<String, dynamic> toJson() => {
+        'id': id,
+        'fromUserId': fromUserId,
+        'toUserId': toUserId,
+        'body': body,
+        'isRead': isRead,
+        'createdAt': createdAt.toIso8601String(),
+      };
+
+  factory DirectMessage.fromJson(Map<String, dynamic> j) => DirectMessage(
+        id: j['id'] as String,
+        fromUserId: j['fromUserId'] as String,
+        toUserId: j['toUserId'] as String,
+        body: j['body'] as String? ?? '',
+        isRead: j['isRead'] as bool? ?? false,
+        createdAt:
+            DateTime.tryParse(j['createdAt'] as String? ?? '') ?? DateTime.now(),
       );
 }
 
@@ -809,8 +1092,11 @@ enum NotificationType {
   emptySlot,
   conflict,
   invite,
+  joinRequest,
   swapRequest,
+  scheduleChange,
   reminder,
+  directMessage,
 }
 
 class AppNotification {
@@ -820,7 +1106,7 @@ class AppNotification {
   final String title;
   final String body;
   final String? roomId;
-  final String? relatedId; // e.g., absenceAlertId, inviteId, announcementId
+  final String? relatedId;
   final bool isRead;
   final DateTime createdAt;
 
@@ -872,7 +1158,8 @@ class AppNotification {
         roomId: j['roomId'] as String?,
         relatedId: j['relatedId'] as String?,
         isRead: j['isRead'] as bool? ?? false,
-        createdAt: DateTime.tryParse(j['createdAt'] as String? ?? '') ?? DateTime.now(),
+        createdAt:
+            DateTime.tryParse(j['createdAt'] as String? ?? '') ?? DateTime.now(),
       );
 }
 
@@ -883,6 +1170,7 @@ class NotificationPrefs {
   final bool conflicts;
   final bool invites;
   final bool absences;
+  final bool directMessages;
 
   const NotificationPrefs({
     this.newAnnouncement = true,
@@ -891,6 +1179,7 @@ class NotificationPrefs {
     this.conflicts = true,
     this.invites = true,
     this.absences = true,
+    this.directMessages = true,
   });
 
   NotificationPrefs copyWith({
@@ -900,6 +1189,7 @@ class NotificationPrefs {
     bool? conflicts,
     bool? invites,
     bool? absences,
+    bool? directMessages,
   }) =>
       NotificationPrefs(
         newAnnouncement: newAnnouncement ?? this.newAnnouncement,
@@ -908,6 +1198,7 @@ class NotificationPrefs {
         conflicts: conflicts ?? this.conflicts,
         invites: invites ?? this.invites,
         absences: absences ?? this.absences,
+        directMessages: directMessages ?? this.directMessages,
       );
 
   bool allows(NotificationType type) {
@@ -917,16 +1208,20 @@ class NotificationPrefs {
         return newAnnouncement;
       case NotificationType.monthlySchedule:
       case NotificationType.swapRequest:
+      case NotificationType.scheduleChange:
         return schedulePublished;
       case NotificationType.emptySlot:
         return emptySlots;
       case NotificationType.conflict:
         return conflicts;
       case NotificationType.invite:
+      case NotificationType.joinRequest:
         return invites;
       case NotificationType.absenceAlert:
       case NotificationType.vacantOffer:
         return absences;
+      case NotificationType.directMessage:
+        return directMessages;
     }
   }
 
@@ -937,6 +1232,7 @@ class NotificationPrefs {
         'conflicts': conflicts,
         'invites': invites,
         'absences': absences,
+        'directMessages': directMessages,
       };
 
   factory NotificationPrefs.fromJson(Map<String, dynamic> j) =>
@@ -947,21 +1243,29 @@ class NotificationPrefs {
         conflicts: j['conflicts'] as bool? ?? true,
         invites: j['invites'] as bool? ?? true,
         absences: j['absences'] as bool? ?? true,
+        directMessages: j['directMessages'] as bool? ?? true,
       );
 }
 
+/// Detailed 5-metric statistics per participant + historical special day count.
 class MemberFairnessStats {
   final String userId;
   final int total;
   final int weekday;
-  final int weekend;
+  final int saturday;
+  final int sunday;
   final int specialDays;
+  final int historicalSpecialDays;
+
+  int get weekend => saturday + sunday;
 
   const MemberFairnessStats({
     required this.userId,
     required this.total,
     required this.weekday,
-    required this.weekend,
+    required this.saturday,
+    required this.sunday,
     required this.specialDays,
+    this.historicalSpecialDays = 0,
   });
 }

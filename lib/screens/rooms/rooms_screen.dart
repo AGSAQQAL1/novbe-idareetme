@@ -4,6 +4,7 @@ import '../../core/theme.dart';
 import '../../models/models.dart';
 import '../../state/app_state.dart';
 import '../../widgets/common_widgets.dart';
+import '../profile/user_profile_screen.dart';
 import '../settings/settings_screen.dart';
 import 'create_room_screen.dart';
 import 'room_detail_screen.dart';
@@ -17,6 +18,7 @@ class RoomsScreen extends StatefulWidget {
 
 class _RoomsScreenState extends State<RoomsScreen> {
   final _searchCtrl = TextEditingController();
+  bool _showUsersTab = false;
 
   @override
   void dispose() {
@@ -52,7 +54,7 @@ class _RoomsScreenState extends State<RoomsScreen> {
           actions: [
             TextButton(
               onPressed: () => Navigator.pop(ctx, false),
-              child: const Text('Ləğv et'),
+              child: Text(state.tr('cancel')),
             ),
             ElevatedButton(
               onPressed: () => Navigator.pop(ctx, true),
@@ -82,12 +84,13 @@ class _RoomsScreenState extends State<RoomsScreen> {
         context: context,
         builder: (ctx) => StatefulBuilder(
           builder: (ctx, setDlg) => AlertDialog(
-            title: Text('${room.name} (Şifrəli otaq)'),
+            title: Text('${room.name} (Şifrəli)'),
             content: Column(
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                const Text('Bu otağa qoşulmaq üçün şifrəni daxil edin:'),
+                const Text(
+                    'Şifrə ilə birbaşa daxil olun və ya otaq sahibinə giriş sorğusu göndərin:'),
                 const SizedBox(height: 12),
                 TextField(
                   controller: passCtrl,
@@ -101,8 +104,12 @@ class _RoomsScreenState extends State<RoomsScreen> {
             ),
             actions: [
               TextButton(
-                onPressed: () => Navigator.pop(ctx, false),
-                child: const Text('Ləğv et'),
+                onPressed: () {
+                  final err = state.sendJoinRequest(room.id);
+                  Navigator.pop(ctx, false);
+                  _toast(err ?? 'Giriş sorğusu otaq sahibinə göndərildi.');
+                },
+                child: const Text('Sorğu göndər'),
               ),
               ElevatedButton(
                 onPressed: () {
@@ -136,20 +143,20 @@ class _RoomsScreenState extends State<RoomsScreen> {
   @override
   Widget build(BuildContext context) {
     final state = context.watch<AppState>();
-    final rooms = state.searchRooms(_searchCtrl.text);
+    final query = _searchCtrl.text;
+    final rooms = state.searchRooms(query);
+    final users = state.searchUsers(query);
     final uid = state.currentUserId;
 
     return Scaffold(
       appBar: AppBar(
-        title: const Text('Otaqlar'),
+        title: Text(state.tr('rooms')),
         actions: [
           IconButton(
             icon: const Icon(Icons.settings_outlined),
-            onPressed: () {
-              Navigator.of(context).push(
-                MaterialPageRoute(builder: (_) => const SettingsScreen()),
-              );
-            },
+            onPressed: () => Navigator.of(context).push(
+              MaterialPageRoute(builder: (_) => const SettingsScreen()),
+            ),
           ),
         ],
       ),
@@ -164,8 +171,8 @@ class _RoomsScreenState extends State<RoomsScreen> {
                   onChanged: (_) => setState(() {}),
                   decoration: InputDecoration(
                     prefixIcon: const Icon(Icons.search_rounded),
-                    hintText: 'otaq axtar',
-                    suffixIcon: _searchCtrl.text.isNotEmpty
+                    hintText: state.tr('search_rooms_or_users'),
+                    suffixIcon: query.isNotEmpty
                         ? IconButton(
                             icon: const Icon(Icons.clear_rounded),
                             onPressed: () {
@@ -176,154 +183,233 @@ class _RoomsScreenState extends State<RoomsScreen> {
                         : null,
                   ),
                 ),
-                const SizedBox(height: 12),
-                Align(
-                  alignment: Alignment.centerRight,
-                  child: ElevatedButton.icon(
-                    onPressed: () {
-                      Navigator.of(context).push(
+                const SizedBox(height: 10),
+                Row(
+                  children: [
+                    // Unified search switcher: Rooms vs All Registered Users
+                    ChoiceChip(
+                      label: Text('${state.tr('rooms')} (${rooms.length})'),
+                      selected: !_showUsersTab,
+                      onSelected: (_) => setState(() => _showUsersTab = false),
+                    ),
+                    const SizedBox(width: 8),
+                    ChoiceChip(
+                      label: Text('${state.tr('users')} (${users.length})'),
+                      selected: _showUsersTab,
+                      onSelected: (_) => setState(() => _showUsersTab = true),
+                    ),
+                    const Spacer(),
+                    ElevatedButton.icon(
+                      onPressed: () => Navigator.of(context).push(
                         MaterialPageRoute(
                           builder: (_) => const CreateRoomScreen(),
                         ),
-                      );
-                    },
-                    icon: const Icon(Icons.add_rounded, size: 19),
-                    label: const Text(
-                      'YENİ OTAQ YARAT',
-                      style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700),
-                    ),
-                    style: ElevatedButton.styleFrom(
-                      backgroundColor: AppColors.buttonBlue,
-                      minimumSize: const Size(0, 40),
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 16,
-                        vertical: 10,
                       ),
-                      shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(22),
+                      icon: const Icon(Icons.add_rounded, size: 17),
+                      label: Text(
+                        state.tr('create_room'),
+                        style: const TextStyle(
+                          fontSize: 11.5,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                      style: ElevatedButton.styleFrom(
+                        backgroundColor: AppColors.buttonBlue,
+                        minimumSize: const Size(0, 38),
+                        padding: const EdgeInsets.symmetric(horizontal: 12),
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(20),
+                        ),
                       ),
                     ),
-                  ),
+                  ],
                 ),
               ],
             ),
           ),
           Expanded(
-            child: rooms.isEmpty
-                ? Center(
-                    child: Text(
-                      'Axtarışa uyğun otaq tapılmadı.',
-                      style: TextStyle(color: context.mutedText),
-                    ),
-                  )
-                : ListView.separated(
-                    padding: const EdgeInsets.fromLTRB(16, 4, 16, 20),
-                    itemCount: rooms.length,
-                    separatorBuilder: (_, _) => const SizedBox(height: 12),
-                    itemBuilder: (_, idx) {
-                      final r = rooms[idx];
-                      final isMember = uid != null && r.memberIds.contains(uid);
-                      return InkWell(
-                        borderRadius: BorderRadius.circular(18),
-                        onTap: () => _onRoomTap(r),
-                        child: Container(
-                          padding: const EdgeInsets.all(14),
-                          decoration: BoxDecoration(
-                            color: context.cardBg,
-                            borderRadius: BorderRadius.circular(18),
-                            border: Border.all(
-                              color: isMember
-                                  ? AppColors.primaryBlue.withValues(alpha: 0.25)
-                                  : context.softBorder,
-                            ),
-                            boxShadow: context.isDark
-                                ? null
-                                : [
-                                    BoxShadow(
-                                      color: Colors.black.withValues(alpha: 0.03),
-                                      blurRadius: 10,
-                                      offset: const Offset(0, 4),
-                                    ),
-                                  ],
-                          ),
-                          child: Row(
-                            children: [
-                              RoomIconTile(iconKey: r.iconKey, size: 56),
-                              const SizedBox(width: 14),
-                              Expanded(
-                                child: Column(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: [
-                                    Row(
-                                      children: [
-                                        Flexible(
-                                          child: Text(
-                                            r.name,
-                                            maxLines: 1,
-                                            overflow: TextOverflow.ellipsis,
-                                            style: TextStyle(
-                                              fontSize: 16.5,
-                                              fontWeight: FontWeight.w700,
-                                              color: context.primaryText,
-                                            ),
-                                          ),
-                                        ),
-                                        if (isMember) ...[
-                                          const SizedBox(width: 6),
-                                          StatusPill(
-                                            text: 'Üzv',
-                                            bgColor: context.isDark
-                                                ? AppColors.primaryBlue
-                                                    .withValues(alpha: 0.22)
-                                                : const Color(0xFFE3EEFD),
-                                            textColor: AppColors.primaryBlue,
-                                          ),
-                                        ],
-                                      ],
-                                    ),
-                                    const SizedBox(height: 3),
-                                    Text(
-                                      '${r.hospitalName} • ${r.shiftKind.shortLabel}',
-                                      maxLines: 1,
-                                      overflow: TextOverflow.ellipsis,
-                                      style: TextStyle(
-                                        fontSize: 13,
-                                        color: context.mutedText,
-                                      ),
-                                    ),
-                                    const SizedBox(height: 5),
-                                    Row(
-                                      children: [
-                                        Icon(
-                                          Icons.people_outline_rounded,
-                                          size: 15,
-                                          color: context.mutedText,
-                                        ),
-                                        const SizedBox(width: 4),
-                                        Text(
-                                          '${r.memberIds.length} iştirakçı',
-                                          style: TextStyle(
-                                            fontSize: 12.5,
-                                            color: context.mutedText,
-                                            fontWeight: FontWeight.w500,
-                                          ),
-                                        ),
-                                      ],
-                                    ),
-                                  ],
-                                ),
-                              ),
-                              const SizedBox(width: 8),
-                              PrivacyLockIcon(roomType: r.roomType),
-                            ],
-                          ),
-                        ),
-                      );
-                    },
-                  ),
+            child: _showUsersTab
+                ? _buildUsersList(context, state, users)
+                : _buildRoomsList(context, state, rooms, uid),
           ),
         ],
       ),
+    );
+  }
+
+  Widget _buildRoomsList(
+    BuildContext context,
+    AppState state,
+    List<Room> rooms,
+    String? uid,
+  ) {
+    if (rooms.isEmpty) {
+      return Center(
+        child: Text(
+          'Axtarışa uyğun otaq tapılmadı.',
+          style: TextStyle(color: context.mutedText),
+        ),
+      );
+    }
+    return ListView.separated(
+      padding: const EdgeInsets.fromLTRB(16, 4, 16, 20),
+      itemCount: rooms.length,
+      separatorBuilder: (_, _) => const SizedBox(height: 12),
+      itemBuilder: (_, idx) {
+        final r = rooms[idx];
+        final isMember = uid != null && r.memberIds.contains(uid);
+        return InkWell(
+          borderRadius: BorderRadius.circular(18),
+          onTap: () => _onRoomTap(r),
+          child: Container(
+            padding: const EdgeInsets.all(14),
+            decoration: BoxDecoration(
+              color: context.cardBg,
+              borderRadius: BorderRadius.circular(18),
+              border: Border.all(
+                color: isMember
+                    ? AppColors.primaryBlue.withValues(alpha: 0.25)
+                    : context.softBorder,
+              ),
+              boxShadow: context.isDark
+                  ? null
+                  : [
+                      BoxShadow(
+                        color: Colors.black.withValues(alpha: 0.03),
+                        blurRadius: 10,
+                        offset: const Offset(0, 4),
+                      ),
+                    ],
+            ),
+            child: Row(
+              children: [
+                RoomIconTile(
+                  iconKey: r.iconKey,
+                  size: 56,
+                  avatar: state.avatarById(r.avatarId),
+                ),
+                const SizedBox(width: 14),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
+                        children: [
+                          Flexible(
+                            child: Text(
+                              r.name,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                fontSize: 16.5,
+                                fontWeight: FontWeight.w700,
+                                color: context.primaryText,
+                              ),
+                            ),
+                          ),
+                          if (isMember) ...[
+                            const SizedBox(width: 6),
+                            StatusPill(
+                              text: state.tr('member'),
+                              bgColor: context.isDark
+                                  ? AppColors.primaryBlue.withValues(alpha: 0.22)
+                                  : const Color(0xFFE3EEFD),
+                              textColor: AppColors.primaryBlue,
+                            ),
+                          ],
+                        ],
+                      ),
+                      const SizedBox(height: 3),
+                      Text(
+                        '${r.hospitalName} • ${r.category}',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: 13,
+                          color: context.mutedText,
+                        ),
+                      ),
+                      const SizedBox(height: 5),
+                      Row(
+                        children: [
+                          Icon(
+                            Icons.people_outline_rounded,
+                            size: 15,
+                            color: context.mutedText,
+                          ),
+                          const SizedBox(width: 4),
+                          Text(
+                            '${r.memberIds.length} ${state.tr('members')}',
+                            style: TextStyle(
+                              fontSize: 12.5,
+                              color: context.mutedText,
+                              fontWeight: FontWeight.w500,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(width: 8),
+                PrivacyLockIcon(roomType: r.roomType),
+              ],
+            ),
+          ),
+        );
+      },
+    );
+  }
+
+  Widget _buildUsersList(
+    BuildContext context,
+    AppState state,
+    List<AppUser> users,
+  ) {
+    if (users.isEmpty) {
+      return Center(
+        child: Text(
+          'Axtarışa uyğun istifadəçi tapılmadı.',
+          style: TextStyle(color: context.mutedText),
+        ),
+      );
+    }
+    return ListView.separated(
+      padding: const EdgeInsets.fromLTRB(16, 4, 16, 20),
+      itemCount: users.length,
+      separatorBuilder: (_, _) => const SizedBox(height: 10),
+      itemBuilder: (_, idx) {
+        final u = users[idx];
+        return Container(
+          decoration: BoxDecoration(
+            color: context.cardBg,
+            borderRadius: BorderRadius.circular(16),
+            border: Border.all(color: context.softBorder),
+          ),
+          child: ListTile(
+            leading: AvatarBadge(
+              initials: u.initials,
+              size: 46,
+              avatar: state.avatarById(u.avatarId),
+            ),
+            title: Text(
+              u.fullName,
+              style: const TextStyle(fontWeight: FontWeight.w700),
+            ),
+            subtitle: Text(
+              '${u.specialty}${u.department.isNotEmpty ? ' • ${u.department}' : ''}\n${u.facility}',
+              style: TextStyle(fontSize: 12, color: context.mutedText),
+            ),
+            isThreeLine: u.facility.isNotEmpty,
+            trailing: const Icon(Icons.chevron_right_rounded),
+            onTap: () => Navigator.of(context).push(
+              MaterialPageRoute(
+                builder: (_) => UserProfileScreen(userId: u.id),
+              ),
+            ),
+          ),
+        );
+      },
     );
   }
 }

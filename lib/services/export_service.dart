@@ -10,8 +10,6 @@ import '../models/models.dart';
 class ExportService {
   ExportService._();
 
-  /// Replaces Azerbaijani extended characters for built-in PDF Helvetica fallback
-  /// so exported PDFs never render missing glyph boxes.
   static String _pdfSafe(String s) {
     return s
         .replaceAll('ə', 'e')
@@ -32,7 +30,7 @@ class ExportService {
         .replaceAll('•', '-');
   }
 
-  /// Export Excel-compatible UTF-8 BOM CSV with full Azerbaijani Unicode intact.
+  /// Export Excel-compatible UTF-8 BOM CSV with separate Weekday/Sat/Sun/Special statistics.
   static Future<File> exportCsv({
     required Room room,
     required int year,
@@ -53,7 +51,8 @@ class ExportService {
       final dateStr = AzDates.fullNumeric(a.date);
       final user = a.userId != null ? userById(a.userId!) : null;
       final flags = <String>[];
-      if (a.isWeekend) flags.add('Həftəsonu');
+      if (a.isSaturday) flags.add('Şənbə');
+      if (a.isSunday) flags.add('Bazar');
       if (a.isSpecialDay) flags.add('Xüsusi gün');
       if (a.isEmpty) flags.add('Boş');
       buf.writeln(
@@ -62,19 +61,18 @@ class ExportService {
     }
 
     buf.writeln('');
-    buf.writeln('Ədalətlilik Statistikası');
-    buf.writeln('İştirakçı;Toplam;Həftəiçi;Həftəsonu;Xüsusi gün');
+    buf.writeln('İştirakçı Statistikası');
+    buf.writeln('İştirakçı;Toplam;Adi iş günü;Şənbə;Bazar;Xüsusi gün');
     for (final st in stats) {
       final user = userById(st.userId);
       buf.writeln(
-        '${_csvCell(user?.fullName ?? st.userId)};${st.total};${st.weekday};${st.weekend};${st.specialDays}',
+        '${_csvCell(user?.fullName ?? st.userId)};${st.total};${st.weekday};${st.saturday};${st.sunday};${st.specialDays}',
       );
     }
 
     final dir = await getTemporaryDirectory();
     final safeName = room.name.replaceAll(RegExp(r'[^a-zA-Z0-9]+'), '_');
     final file = File('${dir.path}/novbe_${safeName}_${year}_$month.csv');
-    // UTF-8 BOM ensures Excel opens Azerbaijani letters correctly
     await file.writeAsBytes([0xEF, 0xBB, 0xBF, ...utf8.encode(buf.toString())]);
     return file;
   }
@@ -130,7 +128,8 @@ class ExportService {
             data: assignments.map((a) {
               final user = a.userId != null ? userById(a.userId!) : null;
               final notes = <String>[];
-              if (a.isWeekend) notes.add('Heftesonu');
+              if (a.isSaturday) notes.add('Senbe');
+              if (a.isSunday) notes.add('Bazar');
               if (a.isSpecialDay) notes.add('Xususi gun');
               if (a.isEmpty) notes.add('Bosh');
               return [
@@ -144,7 +143,7 @@ class ExportService {
           ),
           pw.SizedBox(height: 18),
           pw.Text(
-            'Edaletlilik Statistikasi',
+            'Ishtirakci Statistikasi',
             style: pw.TextStyle(
               fontSize: 13,
               fontWeight: pw.FontWeight.bold,
@@ -160,14 +159,15 @@ class ExportService {
               fontSize: 9,
             ),
             cellStyle: const pw.TextStyle(fontSize: 9),
-            headers: ['Ishtirakci', 'Toplam', 'Hefteici', 'Heftesonu', 'Xususi gun'],
+            headers: ['Ishtirakci', 'Toplam', 'Is gunu', 'Senbe', 'Bazar', 'Xususi'],
             data: stats.map((st) {
               final user = userById(st.userId);
               return [
                 _pdfSafe(user?.fullName ?? st.userId),
                 st.total.toString(),
                 st.weekday.toString(),
-                st.weekend.toString(),
+                st.saturday.toString(),
+                st.sunday.toString(),
                 st.specialDays.toString(),
               ];
             }).toList(),

@@ -3,13 +3,15 @@ import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:uuid/uuid.dart';
 import '../core/az_dates.dart';
+import '../core/i18n.dart';
 import '../core/security.dart';
 import '../models/models.dart';
 import '../services/scheduler.dart';
 import 'seed_data.dart';
 
 class AppState extends ChangeNotifier {
-  static const String _storageKey = 'novbe_app_state_v1';
+  static const String _storageKey = 'novbe_app_state_v2';
+  static const String _legacyStorageKey = 'novbe_app_state_v1';
   static const _uuid = Uuid();
 
   bool _initialized = false;
@@ -17,6 +19,10 @@ class AppState extends ChangeNotifier {
 
   ThemeMode _themeMode = ThemeMode.light;
   ThemeMode get themeMode => _themeMode;
+
+  String _languageCode = 'az';
+  String get languageCode => _languageCode;
+  String tr(String key) => AppStrings.tr(_languageCode, key);
 
   bool _rememberMe = true;
   bool get rememberMe => _rememberMe;
@@ -38,10 +44,13 @@ class AppState extends ChangeNotifier {
   List<ShiftAssignment> _assignments = [];
   List<AbsenceAlert> _absenceAlerts = [];
   List<RoomInvite> _invites = [];
+  List<RoomJoinRequest> _joinRequests = [];
   List<SwapRequest> _swaps = [];
+  List<DirectMessage> _directMessages = [];
   List<AppNotification> _notifications = [];
+  List<String> _departments = [];
+  List<MedicalAvatar> _avatarLibrary = [];
 
-  // Pending Gmail verification session state
   String? _pendingGmailEmail;
   String? _pendingGmailCode;
   String? get pendingGmailEmail => _pendingGmailEmail;
@@ -53,16 +62,50 @@ class AppState extends ChangeNotifier {
   }
 
   bool get isCurrentAdmin => currentUser?.isAdmin ?? false;
+  bool get hasAnyAdminAccess => currentUser?.hasAnyAdminAccess ?? false;
+
+  bool get canManageRooms =>
+      isCurrentAdmin ||
+      ((currentUser?.isSubAdmin ?? false) &&
+          (currentUser?.subAdminPermissions.manageRooms ?? false));
+  bool get canManageAnnouncements =>
+      isCurrentAdmin ||
+      ((currentUser?.isSubAdmin ?? false) &&
+          (currentUser?.subAdminPermissions.manageAnnouncements ?? false));
+  bool get canManageSchedules =>
+      isCurrentAdmin ||
+      ((currentUser?.isSubAdmin ?? false) &&
+          (currentUser?.subAdminPermissions.manageSchedules ?? false));
+  bool get canManageMembers =>
+      isCurrentAdmin ||
+      ((currentUser?.isSubAdmin ?? false) &&
+          (currentUser?.subAdminPermissions.manageMembers ?? false));
+  bool get canManageDepartments =>
+      isCurrentAdmin ||
+      ((currentUser?.isSubAdmin ?? false) &&
+          (currentUser?.subAdminPermissions.manageDepartments ?? false));
+  bool get canManageAvatars =>
+      isCurrentAdmin ||
+      ((currentUser?.isSubAdmin ?? false) &&
+          (currentUser?.subAdminPermissions.manageAvatars ?? false));
+  bool get canBlockUsers =>
+      isCurrentAdmin ||
+      ((currentUser?.isSubAdmin ?? false) &&
+          (currentUser?.subAdminPermissions.blockUsers ?? false));
 
   List<AppUser> get allUsers => List.unmodifiable(_users);
   List<Room> get allRooms => List.unmodifiable(_rooms);
   List<AbsenceAlert> get allAbsenceAlerts => List.unmodifiable(_absenceAlerts);
   List<RoomInvite> get allInvites => List.unmodifiable(_invites);
+  List<RoomJoinRequest> get allJoinRequests => List.unmodifiable(_joinRequests);
   List<SwapRequest> get allSwaps => List.unmodifiable(_swaps);
+  List<String> get departments => List.unmodifiable(_departments);
+  List<MedicalAvatar> get avatarLibrary => List.unmodifiable(_avatarLibrary);
 
   Future<void> init() async {
     final prefs = await SharedPreferences.getInstance();
-    final raw = prefs.getString(_storageKey);
+    final raw =
+        prefs.getString(_storageKey) ?? prefs.getString(_legacyStorageKey);
     if (raw != null && raw.isNotEmpty) {
       try {
         final data = jsonDecode(raw) as Map<String, dynamic>;
@@ -72,6 +115,10 @@ class AppState extends ChangeNotifier {
       }
     } else {
       _applySeed();
+    }
+    if (_departments.isEmpty) _departments = List.from(defaultDepartments());
+    if (_avatarLibrary.isEmpty) {
+      _avatarLibrary = List.from(defaultMedicalAvatars());
     }
     _initialized = true;
     notifyListeners();
@@ -88,15 +135,21 @@ class AppState extends ChangeNotifier {
     _assignments = seed.assignments;
     _absenceAlerts = seed.absenceAlerts;
     _invites = seed.invites;
+    _joinRequests = seed.joinRequests;
     _swaps = seed.swaps;
+    _directMessages = seed.directMessages;
     _notifications = seed.notifications;
+    _departments = List.from(seed.departments);
+    _avatarLibrary = List.from(seed.avatarLibrary);
     _platformRules = seed.platformRules;
-    _currentUserId = null; // Show Login screen first matching mockups
+    _currentUserId = null;
     _themeMode = ThemeMode.light;
+    _languageCode = 'az';
   }
 
   void _loadFromJson(Map<String, dynamic> d) {
     _themeMode = d['themeMode'] == 'dark' ? ThemeMode.dark : ThemeMode.light;
+    _languageCode = d['languageCode'] as String? ?? 'az';
     _rememberMe = d['rememberMe'] as bool? ?? true;
     _currentUserId = _rememberMe ? d['currentUserId'] as String? : null;
     _platformRules = d['platformRules'] as String? ?? '';
@@ -127,14 +180,23 @@ class AppState extends ChangeNotifier {
     _invites = (d['invites'] as List? ?? [])
         .map((e) => RoomInvite.fromJson(e as Map<String, dynamic>))
         .toList();
+    _joinRequests = (d['joinRequests'] as List? ?? [])
+        .map((e) => RoomJoinRequest.fromJson(e as Map<String, dynamic>))
+        .toList();
     _swaps = (d['swaps'] as List? ?? [])
         .map((e) => SwapRequest.fromJson(e as Map<String, dynamic>))
+        .toList();
+    _directMessages = (d['directMessages'] as List? ?? [])
+        .map((e) => DirectMessage.fromJson(e as Map<String, dynamic>))
         .toList();
     _notifications = (d['notifications'] as List? ?? [])
         .map((e) => AppNotification.fromJson(e as Map<String, dynamic>))
         .toList();
+    _departments = List<String>.from(d['departments'] as List? ?? []);
+    _avatarLibrary = (d['avatarLibrary'] as List? ?? [])
+        .map((e) => MedicalAvatar.fromJson(e as Map<String, dynamic>))
+        .toList();
 
-    // If current user was deleted or blocked, sign out cleanly
     if (_currentUserId != null) {
       final u = userById(_currentUserId!);
       if (u == null || u.isBlocked) {
@@ -148,6 +210,7 @@ class AppState extends ChangeNotifier {
       final prefs = await SharedPreferences.getInstance();
       final data = {
         'themeMode': _themeMode == ThemeMode.dark ? 'dark' : 'light',
+        'languageCode': _languageCode,
         'rememberMe': _rememberMe,
         'currentUserId': _rememberMe ? _currentUserId : null,
         'platformRules': _platformRules,
@@ -160,8 +223,12 @@ class AppState extends ChangeNotifier {
         'assignments': _assignments.map((e) => e.toJson()).toList(),
         'absenceAlerts': _absenceAlerts.map((e) => e.toJson()).toList(),
         'invites': _invites.map((e) => e.toJson()).toList(),
+        'joinRequests': _joinRequests.map((e) => e.toJson()).toList(),
         'swaps': _swaps.map((e) => e.toJson()).toList(),
+        'directMessages': _directMessages.map((e) => e.toJson()).toList(),
         'notifications': _notifications.map((e) => e.toJson()).toList(),
+        'departments': _departments,
+        'avatarLibrary': _avatarLibrary.map((e) => e.toJson()).toList(),
       };
       await prefs.setString(_storageKey, jsonEncode(data));
     } catch (_) {
@@ -190,6 +257,14 @@ class AppState extends ChangeNotifier {
     return null;
   }
 
+  MedicalAvatar? avatarById(String? id) {
+    if (id == null) return null;
+    for (final a in _avatarLibrary) {
+      if (a.id == id) return a;
+    }
+    return null;
+  }
+
   AbsenceAlert? absenceAlertById(String id) {
     for (final a in _absenceAlerts) {
       if (a.id == id) return a;
@@ -204,10 +279,23 @@ class AppState extends ChangeNotifier {
     return null;
   }
 
-  // ---------------- THEME & PREFS ----------------
+  RoomJoinRequest? joinRequestById(String id) {
+    for (final j in _joinRequests) {
+      if (j.id == id) return j;
+    }
+    return null;
+  }
+
+  // ---------------- THEME, LANGUAGE & PREFS ----------------
 
   void toggleTheme(bool dark) {
     _themeMode = dark ? ThemeMode.dark : ThemeMode.light;
+    _commit();
+  }
+
+  void setLanguage(String code) {
+    if (code != 'az' && code != 'en' && code != 'ru') return;
+    _languageCode = code;
     _commit();
   }
 
@@ -236,12 +324,8 @@ class AppState extends ChangeNotifier {
         break;
       }
     }
-    if (matched == null) {
-      return 'İstifadəçi tapılmadı.';
-    }
-    if (matched.isBlocked) {
-      return 'Bu hesab Admin tərəfindən bloklanıb.';
-    }
+    if (matched == null) return 'İstifadəçi tapılmadı.';
+    if (matched.isBlocked) return 'Bu hesab Admin tərəfindən bloklanıb.';
     if (!SecurityHelper.verifyPassword(password, matched.passwordHash)) {
       return 'Parol yanlışdır.';
     }
@@ -259,28 +343,22 @@ class AppState extends ChangeNotifier {
     required String confirmPassword,
     required String specialty,
     String facility = 'Mərkəzi Klinika',
+    String department = '',
     String phone = '',
+    String? avatarId,
   }) {
     final fn = firstName.trim();
     final ln = lastName.trim();
     final em = email.trim().toLowerCase();
-    if (fn.isEmpty || ln.isEmpty) {
-      return 'Ad və soyad daxil edin.';
-    }
-    if (password.length < 4) {
-      return 'Parol ən azı 4 simvol olmalıdır.';
-    }
-    if (password != confirmPassword) {
-      return 'Parollar uyğun gəlmir.';
-    }
+    if (fn.isEmpty || ln.isEmpty) return 'Ad və soyad daxil edin.';
+    if (password.length < 4) return 'Parol ən azı 4 simvol olmalıdır.';
+    if (password != confirmPassword) return 'Parollar uyğun gəlmir.';
     if (em.isNotEmpty) {
       if (!em.contains('@') || !em.contains('.')) {
         return 'Düzgün e-poçt ünvanı daxil edin.';
       }
       final dupEmail = _users.any((u) => u.email.toLowerCase() == em);
-      if (dupEmail) {
-        return 'Bu e-poçt ünvanı artıq qeydiyyatdan keçib.';
-      }
+      if (dupEmail) return 'Bu e-poçt ünvanı artıq qeydiyyatdan keçib.';
     }
 
     var baseUser = fn
@@ -301,7 +379,7 @@ class AppState extends ChangeNotifier {
       suffix++;
     }
 
-    // STRICT ADMIN RULE: ONLY 'rufetmensimli196@gmail.com' becomes Admin.
+    // STRICT HEAD ADMIN RULE: ONLY 'rufetmensimli196@gmail.com' becomes Head Admin.
     final isAdmin = SecurityHelper.isAdminEmail(em);
 
     final newUser = AppUser(
@@ -310,15 +388,18 @@ class AppState extends ChangeNotifier {
       lastName: ln,
       username: uname,
       email: em,
-      emailVerified: false, // Gmail verification flow happens via step-by-step button in Profile
+      emailVerified: false,
       phone: phone.trim(),
       specialty: specialty.trim().isEmpty ? 'Digər' : specialty.trim(),
       facility: facility.trim(),
+      department: department.trim(),
+      avatarId: avatarId ?? 'av_doctor',
       passwordHash: SecurityHelper.hashPassword(password),
       isAdmin: isAdmin,
       createdAt: DateTime.now(),
     );
 
+    // Automatically enters the global directory & search index!
     _users.add(newUser);
     _currentUserId = newUser.id;
     _rememberMe = true;
@@ -339,6 +420,9 @@ class AppState extends ChangeNotifier {
     String? phone,
     String? specialty,
     String? facility,
+    String? department,
+    String? avatarId,
+    bool clearAvatar = false,
   }) {
     final u = currentUser;
     if (u == null) return;
@@ -350,7 +434,30 @@ class AppState extends ChangeNotifier {
       phone: phone?.trim(),
       specialty: specialty?.trim(),
       facility: facility?.trim(),
+      department: department?.trim(),
+      avatarId: avatarId,
+      clearAvatar: clearAvatar,
     );
+    _commit();
+  }
+
+  void setMessagePrivacy(MessagePrivacy privacy) {
+    final u = currentUser;
+    if (u == null) return;
+    final idx = _users.indexWhere((e) => e.id == u.id);
+    if (idx < 0) return;
+    _users[idx] = u.copyWith(messagePrivacy: privacy);
+    _commit();
+  }
+
+  void togglePersonalBlock(String targetUserId) {
+    final u = currentUser;
+    if (u == null || targetUserId == u.id) return;
+    final idx = _users.indexWhere((e) => e.id == u.id);
+    if (idx < 0) return;
+    final list = List<String>.from(u.blockedUserIds);
+    list.contains(targetUserId) ? list.remove(targetUserId) : list.add(targetUserId);
+    _users[idx] = u.copyWith(blockedUserIds: list);
     _commit();
   }
 
@@ -397,7 +504,6 @@ class AppState extends ChangeNotifier {
     }
     final idx = _users.indexWhere((e) => e.id == u.id);
     if (idx >= 0) {
-      // Keep isAdmin strictly immutable after registration
       _users[idx] = u.copyWith(
         email: _pendingGmailEmail!,
         emailVerified: true,
@@ -415,23 +521,28 @@ class AppState extends ChangeNotifier {
     notifyListeners();
   }
 
-  // ---------------- USER SEARCH ----------------
+  // ---------------- GLOBAL USER & ROOM SEARCH ----------------
 
+  /// Every registered user is visible in the global network directory & search index.
   List<AppUser> searchUsers(String query) {
     final q = query.trim().toLowerCase();
+    final me = currentUser;
     return _users.where((u) {
       if (u.id == _currentUserId) return false;
+      if (u.isBlocked && !isCurrentAdmin) return false;
+      // Hide users who personally blocked me from mutual discovery only if not admin
+      if (me != null && !isCurrentAdmin && u.blockedUserIds.contains(me.id)) {
+        return false;
+      }
       if (q.isEmpty) return true;
       return u.fullName.toLowerCase().contains(q) ||
           u.username.toLowerCase().contains(q) ||
           u.specialty.toLowerCase().contains(q) ||
+          u.department.toLowerCase().contains(q) ||
           u.facility.toLowerCase().contains(q);
     }).toList();
   }
 
-  // ---------------- ROOMS ----------------
-
-  /// Search rooms strictly hides `inviteOnly` (Tam gizli) rooms from non-members.
   List<Room> searchRooms(String query) {
     final q = query.trim().toLowerCase();
     final uid = _currentUserId;
@@ -448,14 +559,129 @@ class AppState extends ChangeNotifier {
     }).toList();
   }
 
+  bool sharesRoomWith(String userA, String userB) {
+    return _rooms.any(
+      (r) => r.memberIds.contains(userA) && r.memberIds.contains(userB),
+    );
+  }
+
+  // ---------------- DIRECT MESSAGING & PRIVACY ----------------
+
+  String? canMessageUser(String targetUserId) {
+    final me = currentUser;
+    final target = userById(targetUserId);
+    if (me == null || target == null) return 'İstifadəçi tapılmadı.';
+    if (me.id == target.id) return 'Özünüzə mesaj yaza bilməzsiniz.';
+    if (me.blockedUserIds.contains(target.id)) {
+      return 'Siz bu istifadəçini bloklamısınız.';
+    }
+    if (target.blockedUserIds.contains(me.id)) {
+      return 'Bu istifadəçiyə mesaj göndərə bilməzsiniz.';
+    }
+    if (target.isBlocked) {
+      return 'Bu hesab bloklanıb.';
+    }
+    switch (target.messagePrivacy) {
+      case MessagePrivacy.everyone:
+        return null;
+      case MessagePrivacy.sharedRoomsOnly:
+        return sharesRoomWith(me.id, target.id)
+            ? null
+            : 'Bu istifadəçi yalnız birgə otaqlarda olduğu şəxslərdən mesaj qəbul edir.';
+      case MessagePrivacy.nobody:
+        return 'Bu istifadəçi hazırda heç kəsdən mesaj qəbul etmir.';
+    }
+  }
+
+  String? sendDirectMessage(String toUserId, String body) {
+    final text = body.trim();
+    if (text.isEmpty) return 'Mesaj boş ola bilməz.';
+    final err = canMessageUser(toUserId);
+    if (err != null) return err;
+
+    final me = currentUser!;
+    final msg = DirectMessage(
+      id: 'dm_${_uuid.v4().substring(0, 8)}',
+      fromUserId: me.id,
+      toUserId: toUserId,
+      body: text,
+      createdAt: DateTime.now(),
+    );
+    _directMessages.add(msg);
+    _pushNotification(
+      type: NotificationType.directMessage,
+      recipientId: toUserId,
+      title: 'Yeni mesaj: ${me.fullName}',
+      body: text,
+      relatedId: me.id,
+    );
+    _commit();
+    return null;
+  }
+
+  List<DirectMessage> conversationWith(String otherUserId) {
+    final uid = _currentUserId;
+    if (uid == null) return [];
+    final list = _directMessages
+        .where(
+          (m) =>
+              (m.fromUserId == uid && m.toUserId == otherUserId) ||
+              (m.fromUserId == otherUserId && m.toUserId == uid),
+        )
+        .toList();
+    list.sort((a, b) => a.createdAt.compareTo(b.createdAt));
+    return list;
+  }
+
+  List<AppUser> conversationPartners() {
+    final uid = _currentUserId;
+    if (uid == null) return [];
+    final partnerLast = <String, DateTime>{};
+    for (final m in _directMessages) {
+      final other = m.fromUserId == uid
+          ? m.toUserId
+          : (m.toUserId == uid ? m.fromUserId : null);
+      if (other == null) continue;
+      final prev = partnerLast[other];
+      if (prev == null || m.createdAt.isAfter(prev)) {
+        partnerLast[other] = m.createdAt;
+      }
+    }
+    final ids = partnerLast.keys.toList()
+      ..sort((a, b) => partnerLast[b]!.compareTo(partnerLast[a]!));
+    return ids.map(userById).whereType<AppUser>().toList();
+  }
+
+  int get unreadMessagesCount {
+    final uid = _currentUserId;
+    if (uid == null) return 0;
+    return _directMessages
+        .where((m) => m.toUserId == uid && !m.isRead)
+        .length;
+  }
+
+  void markConversationRead(String otherUserId) {
+    final uid = _currentUserId;
+    if (uid == null) return;
+    var changed = false;
+    for (var i = 0; i < _directMessages.length; i++) {
+      final m = _directMessages[i];
+      if (m.fromUserId == otherUserId && m.toUserId == uid && !m.isRead) {
+        _directMessages[i] = m.copyWith(isRead: true);
+        changed = true;
+      }
+    }
+    if (changed) _commit();
+  }
+
+  // ---------------- ROOMS ----------------
+
   List<Room> myRooms([String? userId]) {
     final uid = userId ?? _currentUserId;
     if (uid == null) return [];
     return _rooms.where((r) => r.memberIds.contains(uid)).toList();
   }
 
-  /// For "Otağına qoşul" button on another user's profile:
-  /// Shows ONLY Açıq (public) and Şifrəli (password) rooms!
   List<Room> joinableRoomsOfUser(String userId) {
     return _rooms
         .where(
@@ -466,12 +692,12 @@ class AppState extends ChangeNotifier {
         .toList();
   }
 
-  /// For "Otağıma dəvət et" button on another user's profile:
-  /// Owner can pick from ALL rooms they own/moderate (Açıq, Şifrəli, Tam gizli).
   List<Room> invitableRoomsByCurrentUser() {
     final uid = _currentUserId;
     if (uid == null) return [];
-    return _rooms.where((r) => r.isOwnerOrModerator(uid)).toList();
+    return _rooms
+        .where((r) => r.isOwnerOrModerator(uid) || canManageMembers)
+        .toList();
   }
 
   Room? createRoom({
@@ -486,11 +712,11 @@ class AppState extends ChangeNotifier {
     String? password,
     required bool postToAnnouncements,
     required String iconKey,
+    String? avatarId,
   }) {
     final u = currentUser;
     if (u == null) return null;
 
-    // Enforce requirement: 'Yalnız dəvətlə' automatically disables posting to announcements!
     final effectivePost =
         roomType == RoomType.inviteOnly ? false : postToAnnouncements;
     final hashedRoomPass = (roomType == RoomType.passwordRoom &&
@@ -512,6 +738,7 @@ class AppState extends ChangeNotifier {
       passwordHash: hashedRoomPass,
       postToAnnouncements: effectivePost,
       iconKey: iconKey,
+      avatarId: avatarId,
       ownerId: u.id,
       memberIds: [u.id],
       createdAt: DateTime.now(),
@@ -519,7 +746,6 @@ class AppState extends ChangeNotifier {
 
     _rooms.insert(0, room);
 
-    // Dynamically publish to Baza Elanlar when enabled
     if (effectivePost) {
       _announcements.insert(
         0,
@@ -530,7 +756,6 @@ class AppState extends ChangeNotifier {
           title: 'Yeni otaq yaradıldı: ${room.name}',
           body:
               '${room.hospitalName} • ${room.shiftKind.label} • ${room.category} (${room.rolePosition})',
-          isPinned: false,
           createdAt: DateTime.now(),
         ),
       );
@@ -540,7 +765,48 @@ class AppState extends ChangeNotifier {
     return room;
   }
 
-  /// Join room directly (public) or with password check (passwordRoom).
+  void updateRoomDetails({
+    required String roomId,
+    String? name,
+    String? hospitalName,
+    String? cityDistrict,
+    String? category,
+    String? rolePosition,
+    String? note,
+    ShiftKind? shiftKind,
+    String? avatarId,
+  }) {
+    final idx = _rooms.indexWhere((r) => r.id == roomId);
+    if (idx < 0) return;
+    final r = _rooms[idx];
+    final av = avatarById(avatarId);
+    _rooms[idx] = r.copyWith(
+      name: name?.trim(),
+      hospitalName: hospitalName?.trim(),
+      cityDistrict: cityDistrict?.trim(),
+      category: category?.trim(),
+      rolePosition: rolePosition?.trim(),
+      note: note?.trim(),
+      shiftKind: shiftKind,
+      avatarId: avatarId,
+      iconKey: av?.iconKey ?? r.iconKey,
+    );
+    _commit();
+  }
+
+  void deleteRoom(String roomId) {
+    _rooms.removeWhere((r) => r.id == roomId);
+    _announcements.removeWhere((a) => a.roomId == roomId);
+    _availabilities.removeWhere((a) => a.roomId == roomId);
+    _configs.removeWhere((c) => c.roomId == roomId);
+    _assignments.removeWhere((a) => a.roomId == roomId);
+    _absenceAlerts.removeWhere((a) => a.roomId == roomId);
+    _invites.removeWhere((i) => i.roomId == roomId);
+    _joinRequests.removeWhere((j) => j.roomId == roomId);
+    _swaps.removeWhere((s) => s.roomId == roomId);
+    _commit();
+  }
+
   String? joinRoom(String roomId, {String? password}) {
     final u = currentUser;
     final rIdx = _rooms.indexWhere((r) => r.id == roomId);
@@ -576,25 +842,99 @@ class AppState extends ChangeNotifier {
     return null;
   }
 
-  /// Owner controls
-  void removeMemberFromRoom(String roomId, String targetUserId, {bool block = false}) {
+  // ---------------- JOIN REQUESTS (APPROVAL BY OWNER / SUB-ADMIN) ----------------
+
+  String? sendJoinRequest(String roomId, {String note = ''}) {
+    final u = currentUser;
+    final room = roomById(roomId);
+    if (u == null || room == null) return 'Otaq tapılmadı.';
+    if (room.memberIds.contains(u.id)) return 'Artıq bu otağın üzvüsünüz.';
+    if (room.blockedUserIds.contains(u.id)) {
+      return 'Bu otaqdan bloklanmısınız.';
+    }
+    final exists = _joinRequests.any(
+      (j) =>
+          j.roomId == roomId &&
+          j.userId == u.id &&
+          j.status == InviteStatus.pending,
+    );
+    if (exists) return 'Giriş sorğusu artıq göndərilib.';
+
+    final req = RoomJoinRequest(
+      id: 'jr_${_uuid.v4().substring(0, 8)}',
+      roomId: roomId,
+      userId: u.id,
+      note: note.trim(),
+      createdAt: DateTime.now(),
+    );
+    _joinRequests.insert(0, req);
+
+    final approvers = {room.ownerId, ...room.moderatorIds};
+    for (final aid in approvers) {
+      _pushNotification(
+        type: NotificationType.joinRequest,
+        recipientId: aid,
+        title: 'Giriş sorğusu: ${u.fullName}',
+        body: '${u.fullName} "${room.name}" otağına qoşulmaq istəyir.',
+        roomId: room.id,
+        relatedId: req.id,
+      );
+    }
+    _commit();
+    return null;
+  }
+
+  List<RoomJoinRequest> pendingJoinRequestsForRoom(String roomId) {
+    return _joinRequests
+        .where((j) => j.roomId == roomId && j.status == InviteStatus.pending)
+        .toList();
+  }
+
+  void respondToJoinRequest(String requestId, {required bool approve}) {
+    final idx = _joinRequests.indexWhere((j) => j.id == requestId);
+    if (idx < 0) return;
+    final req = _joinRequests[idx];
+    _joinRequests[idx] = req.copyWith(
+      status: approve ? InviteStatus.accepted : InviteStatus.declined,
+    );
+    final room = roomById(req.roomId);
+    if (approve && room != null) {
+      final rIdx = _rooms.indexWhere((r) => r.id == room.id);
+      if (rIdx >= 0 && !room.memberIds.contains(req.userId)) {
+        _rooms[rIdx] = room.copyWith(
+          memberIds: [...room.memberIds, req.userId],
+          blockedUserIds:
+              room.blockedUserIds.where((id) => id != req.userId).toList(),
+        );
+      }
+    }
+    _pushNotification(
+      type: NotificationType.joinRequest,
+      recipientId: req.userId,
+      title: approve ? 'Giriş sorğusu təsdiqləndi' : 'Giriş sorğusu rədd edildi',
+      body: room?.name ?? '',
+      roomId: req.roomId,
+    );
+    _commit();
+  }
+
+  void removeMemberFromRoom(
+    String roomId,
+    String targetUserId, {
+    bool block = false,
+  }) {
     final rIdx = _rooms.indexWhere((r) => r.id == roomId);
     if (rIdx < 0) return;
     final room = _rooms[rIdx];
     if (targetUserId == room.ownerId) return;
 
-    final updatedMembers =
-        room.memberIds.where((id) => id != targetUserId).toList();
-    final updatedMods =
-        room.moderatorIds.where((id) => id != targetUserId).toList();
-    final updatedBlocked = block && !room.blockedUserIds.contains(targetUserId)
-        ? [...room.blockedUserIds, targetUserId]
-        : room.blockedUserIds;
-
     _rooms[rIdx] = room.copyWith(
-      memberIds: updatedMembers,
-      moderatorIds: updatedMods,
-      blockedUserIds: updatedBlocked,
+      memberIds: room.memberIds.where((id) => id != targetUserId).toList(),
+      moderatorIds:
+          room.moderatorIds.where((id) => id != targetUserId).toList(),
+      blockedUserIds: block && !room.blockedUserIds.contains(targetUserId)
+          ? [...room.blockedUserIds, targetUserId]
+          : room.blockedUserIds,
     );
     _commit();
   }
@@ -604,15 +944,13 @@ class AppState extends ChangeNotifier {
     if (rIdx < 0) return;
     final room = _rooms[rIdx];
     final isBlocked = room.blockedUserIds.contains(targetUserId);
-    final updatedBlocked = isBlocked
-        ? room.blockedUserIds.where((id) => id != targetUserId).toList()
-        : [...room.blockedUserIds, targetUserId];
-    final updatedMembers = isBlocked
-        ? room.memberIds
-        : room.memberIds.where((id) => id != targetUserId).toList();
     _rooms[rIdx] = room.copyWith(
-      blockedUserIds: updatedBlocked,
-      memberIds: updatedMembers,
+      blockedUserIds: isBlocked
+          ? room.blockedUserIds.where((id) => id != targetUserId).toList()
+          : [...room.blockedUserIds, targetUserId],
+      memberIds: isBlocked
+          ? room.memberIds
+          : room.memberIds.where((id) => id != targetUserId).toList(),
     );
     _commit();
   }
@@ -623,10 +961,11 @@ class AppState extends ChangeNotifier {
     final room = _rooms[rIdx];
     if (targetUserId == room.ownerId) return;
     final isMod = room.moderatorIds.contains(targetUserId);
-    final updated = isMod
-        ? room.moderatorIds.where((id) => id != targetUserId).toList()
-        : [...room.moderatorIds, targetUserId];
-    _rooms[rIdx] = room.copyWith(moderatorIds: updated);
+    _rooms[rIdx] = room.copyWith(
+      moderatorIds: isMod
+          ? room.moderatorIds.where((id) => id != targetUserId).toList()
+          : [...room.moderatorIds, targetUserId],
+    );
     _commit();
   }
 
@@ -657,7 +996,7 @@ class AppState extends ChangeNotifier {
     _commit();
   }
 
-  // ---------------- INVITES (DIRECT ACCESS BYPASSING PASSWORD) ----------------
+  // ---------------- INVITES ----------------
 
   String? sendInvite({required String roomId, required String toUserId}) {
     final u = currentUser;
@@ -688,7 +1027,7 @@ class AppState extends ChangeNotifier {
       recipientId: toUserId,
       title: 'Otağa dəvət: ${room.name}',
       body:
-          '${u.fullName} sizi "${room.name}" (${room.roomType.label}) otağına dəvət edir. Qəbul etsəniz şifrəsiz birbaşa daxil olacaqsınız.',
+          '${u.fullName} sizi "${room.name}" (${room.roomType.label}) otağına dəvət edir.',
       roomId: room.id,
       relatedId: invite.id,
     );
@@ -696,8 +1035,6 @@ class AppState extends ChangeNotifier {
     return null;
   }
 
-  /// Accepted invitations grant DIRECT ACCESS bypassing password
-  /// (for both Şifrəli and Tam gizli rooms!).
   void respondToInvite(String inviteId, {required bool accept}) {
     final idx = _invites.indexWhere((i) => i.id == inviteId);
     if (idx < 0) return;
@@ -713,19 +1050,18 @@ class AppState extends ChangeNotifier {
         final newMembers = room.memberIds.contains(inv.toUserId)
             ? room.memberIds
             : [...room.memberIds, inv.toUserId];
-        // Also lift room block if owner explicitly invited them
-        final newBlocked =
-            room.blockedUserIds.where((id) => id != inv.toUserId).toList();
         _rooms[rIdx] = room.copyWith(
           memberIds: newMembers,
-          blockedUserIds: newBlocked,
+          blockedUserIds:
+              room.blockedUserIds.where((id) => id != inv.toUserId).toList(),
         );
         final invitedUser = userById(inv.toUserId);
         _pushNotification(
           type: NotificationType.newAnnouncement,
           recipientId: room.ownerId,
           title: 'Dəvət qəbul edildi',
-          body: '${invitedUser?.fullName ?? 'İstifadəçi'} "${room.name}" otağına qoşuldu.',
+          body:
+              '${invitedUser?.fullName ?? 'İstifadəçi'} "${room.name}" otağına qoşuldu.',
           roomId: room.id,
         );
       }
@@ -744,8 +1080,6 @@ class AppState extends ChangeNotifier {
     return list;
   }
 
-  /// Dynamic "Baza Elanlar" feed for Home screen:
-  /// Shows active announcements & newly created public/password rooms directly.
   List<Announcement> baseAnnouncements() {
     final uid = _currentUserId;
     final list = _announcements.where((a) {
@@ -784,7 +1118,6 @@ class AppState extends ChangeNotifier {
     );
     _announcements.insert(0, ann);
 
-    // Notify all room members immediately
     for (final mid in room.memberIds) {
       if (mid == u.id) continue;
       _pushNotification(
@@ -805,7 +1138,11 @@ class AppState extends ChangeNotifier {
     _commit();
   }
 
-  void updateAnnouncement(String id, {required String title, required String body}) {
+  void updateAnnouncement(
+    String id, {
+    required String title,
+    required String body,
+  }) {
     final idx = _announcements.indexWhere((a) => a.id == id);
     if (idx < 0) return;
     _announcements[idx] = _announcements[idx].copyWith(
@@ -835,17 +1172,21 @@ class AppState extends ChangeNotifier {
     final idx = _announcements.indexWhere((a) => a.id == announcementId);
     if (idx < 0) return;
     final ann = _announcements[idx];
-    final comment = AnnouncementComment(
-      id: 'c_${_uuid.v4().substring(0, 8)}',
-      authorId: u.id,
-      body: body.trim(),
-      createdAt: DateTime.now(),
+    _announcements[idx] = ann.copyWith(
+      comments: [
+        ...ann.comments,
+        AnnouncementComment(
+          id: 'c_${_uuid.v4().substring(0, 8)}',
+          authorId: u.id,
+          body: body.trim(),
+          createdAt: DateTime.now(),
+        ),
+      ],
     );
-    _announcements[idx] = ann.copyWith(comments: [...ann.comments, comment]);
     _commit();
   }
 
-  // ---------------- AVAILABILITY & SPECIAL DAYS ----------------
+  // ---------------- AVAILABILITY & VOTING TRACKING ----------------
 
   MemberAvailability availabilityFor(
     String roomId,
@@ -936,7 +1277,12 @@ class AppState extends ChangeNotifier {
     _commit();
   }
 
-  bool hasRespondedAvailability(String roomId, String userId, int year, int month) {
+  bool hasRespondedAvailability(
+    String roomId,
+    String userId,
+    int year,
+    int month,
+  ) {
     return _availabilities.any(
       (a) =>
           a.roomId == roomId &&
@@ -970,9 +1316,7 @@ class AppState extends ChangeNotifier {
 
   MonthlyScheduleConfig scheduleConfigFor(String roomId, int year, int month) {
     for (final c in _configs) {
-      if (c.roomId == roomId && c.year == year && c.month == month) {
-        return c;
-      }
+      if (c.roomId == roomId && c.year == year && c.month == month) return c;
     }
     return MonthlyScheduleConfig(roomId: roomId, year: year, month: month);
   }
@@ -992,7 +1336,22 @@ class AppState extends ChangeNotifier {
     _commit();
   }
 
-  // ---------------- AUTOMATIC FAIR SCHEDULER & PUBLISHING ----------------
+  /// Cumulative historical special days per member in this room (excluding current month).
+  Map<String, int> historicalSpecialDaysForRoom(
+    String roomId,
+    int excludeYear,
+    int excludeMonth,
+  ) {
+    final map = <String, int>{};
+    for (final a in _assignments) {
+      if (a.roomId != roomId || !a.isSpecialDay || a.userId == null) continue;
+      if (a.year == excludeYear && a.month == excludeMonth) continue;
+      map[a.userId!] = (map[a.userId!] ?? 0) + 1;
+    }
+    return map;
+  }
+
+  // ---------------- AUTOMATIC FAIR SCHEDULER & MANUAL OVERRIDE ----------------
 
   List<ShiftAssignment> assignmentsForRoomMonth(
     String roomId,
@@ -1017,10 +1376,9 @@ class AppState extends ChangeNotifier {
       room: room,
       config: config,
       availabilities: _availabilities,
-      otherRoomAssignments: _assignments,
+      allExistingAssignments: _assignments,
     );
 
-    // Replace existing draft/month assignments with new fair draft
     _assignments.removeWhere(
       (a) => a.roomId == roomId && a.year == year && a.month == month,
     );
@@ -1033,26 +1391,133 @@ class AppState extends ChangeNotifier {
         recipientId: room.ownerId,
         title: 'Boş günlər aşkarlandı (${room.name})',
         body:
-            '${AzDates.monthYear(year, month)} qaralamasında ${res.emptyDays.length} gün boş qaldı: ${res.emptyDays.take(6).join(', ')}...',
+            '${AzDates.monthYear(year, month)} qaralamasında ${res.emptyDays.length} gün boş qaldı: ${res.emptyDays.take(6).join(', ')}.',
         roomId: roomId,
       );
     }
-
     _commit();
     return res;
   }
 
+  void deleteScheduleForMonth(String roomId, int year, int month) {
+    _assignments.removeWhere(
+      (a) => a.roomId == roomId && a.year == year && a.month == month,
+    );
+    final cfg = scheduleConfigFor(roomId, year, month);
+    updateScheduleConfig(cfg.copyWith(isPublished: false));
+    _commit();
+  }
+
+  /// Manual override: add/remove special day flag on an existing schedule day.
+  void toggleSpecialDayOnAssignment(String assignmentId) {
+    final idx = _assignments.indexWhere((a) => a.id == assignmentId);
+    if (idx < 0) return;
+    final a = _assignments[idx];
+    final nextVal = !a.isSpecialDay;
+    _assignments[idx] = a.copyWith(isSpecialDay: nextVal);
+
+    final cfg = scheduleConfigFor(a.roomId, a.year, a.month);
+    final list = List<int>.from(cfg.specialDays);
+    if (nextVal && !list.contains(a.day)) list.add(a.day);
+    if (!nextVal) list.remove(a.day);
+    updateScheduleConfig(
+      cfg.copyWith(noSpecialDays: list.isEmpty, specialDays: list),
+    );
+    _commit();
+  }
+
+  /// Manual override with exact Azerbaijani automatic notifications!
   void manuallyAssignShift(String assignmentId, String? newUserId) {
     final idx = _assignments.indexWhere((a) => a.id == assignmentId);
     if (idx < 0) return;
     final current = _assignments[idx];
+    final oldUserId = current.userId;
+    if (oldUserId == newUserId) return;
+
+    final room = roomById(current.roomId);
+    final dateStr = AzDates.fullNumeric(current.date);
+
     _assignments[idx] = current.copyWith(
       userId: newUserId,
       clearUser: newUserId == null,
       markedAbsent: false,
     );
-    if (current.isPublished && newUserId != null) {
-      _detectAndNotifyConflict(newUserId, current.year, current.month, current.day);
+
+    if (oldUserId != null) {
+      _pushNotification(
+        type: NotificationType.scheduleChange,
+        recipientId: oldUserId,
+        title: 'Növbədən çıxarıldınız (${room?.name ?? ''})',
+        body: 'Sənin $dateStr tarixindəki növbən ləğv edildi / çıxarıldın.',
+        roomId: current.roomId,
+      );
+    }
+    if (newUserId != null) {
+      _pushNotification(
+        type: NotificationType.scheduleChange,
+        recipientId: newUserId,
+        title: 'Yeni növbəyə yazıldınız (${room?.name ?? ''})',
+        body: 'Sən $dateStr tarixində növbəyə yazıldın.',
+        roomId: current.roomId,
+      );
+      if (current.isPublished) {
+        _detectAndNotifyConflict(
+          newUserId,
+          current.year,
+          current.month,
+          current.day,
+        );
+      }
+    }
+    _commit();
+  }
+
+  /// Manual swap of TWO confirmed shifts with exact date-change notifications!
+  void swapTwoAssignments(String assignmentIdA, String assignmentIdB) {
+    final idxA = _assignments.indexWhere((a) => a.id == assignmentIdA);
+    final idxB = _assignments.indexWhere((a) => a.id == assignmentIdB);
+    if (idxA < 0 || idxB < 0 || idxA == idxB) return;
+
+    final a = _assignments[idxA];
+    final b = _assignments[idxB];
+    final userA = a.userId;
+    final userB = b.userId;
+    final dateA = AzDates.fullNumeric(a.date);
+    final dateB = AzDates.fullNumeric(b.date);
+    final roomName = roomById(a.roomId)?.name ?? '';
+
+    _assignments[idxA] = a.copyWith(
+      userId: userB,
+      clearUser: userB == null,
+      markedAbsent: false,
+    );
+    _assignments[idxB] = b.copyWith(
+      userId: userA,
+      clearUser: userA == null,
+      markedAbsent: false,
+    );
+
+    if (userA != null) {
+      _pushNotification(
+        type: NotificationType.scheduleChange,
+        recipientId: userA,
+        title: 'Növbə tarixi dəyişdirildi ($roomName)',
+        body:
+            'Sənin $dateA tarixindəki növbən $dateB tarixi ilə dəyişdirildi.',
+        roomId: a.roomId,
+      );
+      _detectAndNotifyConflict(userA, b.year, b.month, b.day);
+    }
+    if (userB != null) {
+      _pushNotification(
+        type: NotificationType.scheduleChange,
+        recipientId: userB,
+        title: 'Növbə tarixi dəyişdirildi ($roomName)',
+        body:
+            'Sənin $dateB tarixindəki növbən $dateA tarixi ilə dəyişdirildi.',
+        roomId: b.roomId,
+      );
+      _detectAndNotifyConflict(userB, a.year, a.month, a.day);
     }
     _commit();
   }
@@ -1105,7 +1570,6 @@ class AppState extends ChangeNotifier {
       cfg.copyWith(isPublished: true, publishedAt: DateTime.now()),
     );
 
-    // Notify all members that schedule is published
     for (final mid in room.memberIds) {
       _pushNotification(
         type: NotificationType.monthlySchedule,
@@ -1117,7 +1581,6 @@ class AppState extends ChangeNotifier {
       );
     }
 
-    // Notify about empty slots so members can volunteer
     if (emptyDays.isNotEmpty) {
       final label = emptyDays.toSet().toList()..sort();
       for (final mid in room.memberIds) {
@@ -1126,13 +1589,12 @@ class AppState extends ChangeNotifier {
           recipientId: mid,
           title: 'Boş növbə günləri var (${room.name})',
           body:
-              '${AzDates.monthYear(year, month)} cədvəlində ${label.join(', ')} tarixləri boşdur. Könüllü qoşula bilərsiniz.',
+              '${AzDates.monthYear(year, month)} cədvəlində ${label.join(', ')} tarixləri boşdur.',
           roomId: roomId,
         );
       }
     }
 
-    // Real-time cross-room conflict checks
     touchedUsers.forEach((uid, days) {
       for (final d in days) {
         _detectAndNotifyConflict(uid, year, month, d);
@@ -1144,7 +1606,11 @@ class AppState extends ChangeNotifier {
 
   // ---------------- UNIFIED 'NÖVBƏLƏRİM' & CONFLICT DETECTION ----------------
 
-  List<ShiftAssignment> myShiftsForMonth(int year, int month, [String? userId]) {
+  List<ShiftAssignment> myShiftsForMonth(
+    int year,
+    int month, [
+    String? userId,
+  ]) {
     final uid = userId ?? _currentUserId;
     if (uid == null) return [];
     final myRoomIds = myRooms(uid).map((r) => r.id).toSet();
@@ -1162,7 +1628,6 @@ class AppState extends ChangeNotifier {
     return list;
   }
 
-  /// Returns map of day -> list of conflicting shifts across different rooms.
   Map<int, List<ShiftAssignment>> conflictsForMonth(
     int year,
     int month, [
@@ -1173,12 +1638,7 @@ class AppState extends ChangeNotifier {
     for (final s in shifts) {
       byDay.putIfAbsent(s.day, () => []).add(s);
     }
-    byDay.removeWhere((_, list) {
-      if (list.length < 2) return true;
-      // Only conflict if across multiple rooms or overlapping
-      final rooms = list.map((e) => e.roomId).toSet();
-      return rooms.length < 2 && list.length < 2;
-    });
+    byDay.removeWhere((_, list) => list.length < 2);
     return byDay;
   }
 
@@ -1195,7 +1655,8 @@ class AppState extends ChangeNotifier {
         .toList();
     if (sameDay.length < 2) return;
     final roomNames = sameDay
-        .map((a) => '${roomById(a.roomId)?.name ?? 'Otaq'} (${a.startTime}-${a.endTime})')
+        .map((a) =>
+            '${roomById(a.roomId)?.name ?? 'Otaq'} (${a.startTime}-${a.endTime})')
         .join(' və ');
     _pushNotification(
       type: NotificationType.conflict,
@@ -1207,7 +1668,7 @@ class AppState extends ChangeNotifier {
     );
   }
 
-  // ---------------- ABSENCE ALERTS & INTERACTIVE RESPONSES ----------------
+  // ---------------- ABSENCE ALERTS ----------------
 
   void reportAbsence(String assignmentId) {
     final u = currentUser;
@@ -1237,8 +1698,6 @@ class AppState extends ChangeNotifier {
     _absenceAlerts.insert(0, alert);
 
     final dateStr = AzDates.fullNumeric(a.date);
-
-    // Detailed owner notification
     _pushNotification(
       type: NotificationType.absenceAlert,
       recipientId: room.ownerId,
@@ -1248,8 +1707,6 @@ class AppState extends ChangeNotifier {
       roomId: room.id,
       relatedId: alert.id,
     );
-
-    // Interactive vacant offer notification to all other members
     for (final mid in others) {
       _pushNotification(
         type: NotificationType.vacantOffer,
@@ -1264,7 +1721,6 @@ class AppState extends ChangeNotifier {
     _commit();
   }
 
-  /// Responds to a vacant shift offer (`Hə, götürürəm` / `Götürə bilmərəm`).
   void respondToVacantOffer(String alertId, {required bool accept}) {
     final u = currentUser;
     if (u == null) return;
@@ -1274,14 +1730,11 @@ class AppState extends ChangeNotifier {
     final responses = Map<String, String>.from(alert.userResponses);
     responses[u.id] = accept ? 'accepted' : 'declined';
 
-    final coming = List<String>.from(alert.comingUserIds);
-    final notComing = List<String>.from(alert.notComingUserIds);
-    coming.remove(u.id);
-    notComing.remove(u.id);
+    final coming = List<String>.from(alert.comingUserIds)..remove(u.id);
+    final notComing = List<String>.from(alert.notComingUserIds)..remove(u.id);
 
     if (accept) {
       coming.add(u.id);
-      // Reassign the shift to this volunteer and clear absence flag
       final sIdx = _assignments.indexWhere((s) => s.id == alert.assignmentId);
       if (sIdx >= 0) {
         final s = _assignments[sIdx];
@@ -1358,7 +1811,16 @@ class AppState extends ChangeNotifier {
       final sIdx = _assignments.indexWhere((a) => a.id == req.assignmentId);
       if (sIdx >= 0) {
         final s = _assignments[sIdx];
-        _assignments[sIdx] = s.copyWith(userId: req.toUserId, markedAbsent: false);
+        final dateStr = AzDates.fullNumeric(s.date);
+        _assignments[sIdx] =
+            s.copyWith(userId: req.toUserId, markedAbsent: false);
+        _pushNotification(
+          type: NotificationType.scheduleChange,
+          recipientId: req.toUserId!,
+          title: 'Yeni növbəyə yazıldınız',
+          body: 'Sən $dateStr tarixində növbəyə yazıldın.',
+          roomId: req.roomId,
+        );
         _detectAndNotifyConflict(req.toUserId!, s.year, s.month, s.day);
       }
     }
@@ -1390,8 +1852,7 @@ class AppState extends ChangeNotifier {
 
   void markNotificationRead(String id) {
     final idx = _notifications.indexWhere((n) => n.id == id);
-    if (idx < 0) return;
-    if (_notifications[idx].isRead) return;
+    if (idx < 0 || _notifications[idx].isRead) return;
     _notifications[idx] = _notifications[idx].copyWith(isRead: true);
     _commit();
   }
@@ -1430,7 +1891,7 @@ class AppState extends ChangeNotifier {
     );
   }
 
-  // ---------------- ADMIN MODULE ----------------
+  // ---------------- HEAD ADMIN & ASSISTANT ADMIN CONTROLS ----------------
 
   void adminUpdatePlatformRules(String rules) {
     if (!isCurrentAdmin) return;
@@ -1439,17 +1900,72 @@ class AppState extends ChangeNotifier {
   }
 
   void adminToggleBlockUser(String userId) {
-    if (!isCurrentAdmin) return;
+    if (!canBlockUsers) return;
     final idx = _users.indexWhere((u) => u.id == userId);
-    if (idx < 0) return;
-    if (_users[idx].isAdmin) return; // Cannot block Admin account
+    if (idx < 0 || _users[idx].isAdmin) return;
     _users[idx] = _users[idx].copyWith(isBlocked: !_users[idx].isBlocked);
     _commit();
   }
 
-  /// Note: Admin invisible room entry triggers NO notifications and adds NO membership row.
+  void adminSetSubAdmin({
+    required String userId,
+    required bool enabled,
+    required SubAdminPermissions permissions,
+  }) {
+    if (!isCurrentAdmin) return;
+    final idx = _users.indexWhere((u) => u.id == userId);
+    if (idx < 0 || _users[idx].isAdmin) return;
+    _users[idx] = _users[idx].copyWith(
+      isSubAdmin: enabled,
+      subAdminPermissions: enabled ? permissions : const SubAdminPermissions(),
+    );
+    _commit();
+  }
+
+  // Department / Category management (Head Admin or authorized Sub-Admin)
+  void adminAddDepartment(String name) {
+    if (!canManageDepartments) return;
+    final clean = name.trim();
+    if (clean.isEmpty || _departments.contains(clean)) return;
+    _departments.add(clean);
+    _commit();
+  }
+
+  void adminRenameDepartment(String oldName, String newName) {
+    if (!canManageDepartments) return;
+    final clean = newName.trim();
+    final idx = _departments.indexOf(oldName);
+    if (idx < 0 || clean.isEmpty) return;
+    _departments[idx] = clean;
+    for (var i = 0; i < _rooms.length; i++) {
+      if (_rooms[i].category == oldName) {
+        _rooms[i] = _rooms[i].copyWith(category: clean);
+      }
+    }
+    _commit();
+  }
+
+  void adminDeleteDepartment(String name) {
+    if (!canManageDepartments) return;
+    _departments.remove(name);
+    _commit();
+  }
+
+  // Medical Avatar Library management (Head Admin or authorized Sub-Admin)
+  void adminAddAvatar(MedicalAvatar avatar) {
+    if (!canManageAvatars) return;
+    _avatarLibrary.add(avatar);
+    _commit();
+  }
+
+  void adminDeleteAvatar(String avatarId) {
+    if (!canManageAvatars) return;
+    _avatarLibrary.removeWhere((a) => a.id == avatarId);
+    _commit();
+  }
+
   Room? adminInspectRoomInvisibly(String roomId) {
-    if (!isCurrentAdmin) return null;
+    if (!isCurrentAdmin && !canManageRooms) return null;
     return roomById(roomId);
   }
 }

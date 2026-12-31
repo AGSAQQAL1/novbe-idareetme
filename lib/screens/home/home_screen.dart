@@ -5,6 +5,7 @@ import '../../core/theme.dart';
 import '../../models/models.dart';
 import '../../state/app_state.dart';
 import '../../widgets/common_widgets.dart';
+import '../messages/messages_screen.dart';
 import '../rooms/room_detail_screen.dart';
 import '../settings/settings_screen.dart';
 
@@ -20,10 +21,12 @@ class HomeScreen extends StatelessWidget {
 
     final now = DateTime.now();
     final targetDate = DateTime(now.year, now.month + 1, 1);
-    final monthShifts = state.myShiftsForMonth(targetDate.year, targetDate.month);
+    final monthShifts =
+        state.myShiftsForMonth(targetDate.year, targetDate.month);
     final currentMonthShifts = state.myShiftsForMonth(now.year, now.month);
     final allUpcoming = [...currentMonthShifts, ...monthShifts];
     final unread = state.unreadNotificationCount;
+    final unreadMsgs = state.unreadMessagesCount;
     final bazaFeed = state.baseAnnouncements().take(2).toList();
 
     return Scaffold(
@@ -31,12 +34,11 @@ class HomeScreen extends StatelessWidget {
       body: SafeArea(
         child: RefreshIndicator(
           onRefresh: () async {
-            await Future<void>.delayed(const Duration(milliseconds: 250));
+            await Future<void>.delayed(const Duration(milliseconds: 220));
           },
           child: ListView(
             padding: const EdgeInsets.fromLTRB(18, 16, 18, 24),
             children: [
-              // Top header matching mockup
               Row(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
@@ -45,9 +47,9 @@ class HomeScreen extends StatelessWidget {
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Text(
-                          'Xoş gəldiniz, ${user.firstName}',
+                          '${state.tr('welcome')}, ${user.firstName}',
                           style: TextStyle(
-                            fontSize: 25,
+                            fontSize: 24,
                             fontWeight: FontWeight.w800,
                             color: context.primaryText,
                             letterSpacing: -0.4,
@@ -55,7 +57,7 @@ class HomeScreen extends StatelessWidget {
                         ),
                         const SizedBox(height: 2),
                         Text(
-                          'İdarəetmə paneli',
+                          state.tr('dashboard'),
                           style: TextStyle(
                             fontSize: 15,
                             color: context.mutedText,
@@ -65,16 +67,57 @@ class HomeScreen extends StatelessWidget {
                       ],
                     ),
                   ),
+                  // Private Messages shortcut with unread badge
+                  InkWell(
+                    borderRadius: BorderRadius.circular(24),
+                    onTap: () => Navigator.of(context).push(
+                      MaterialPageRoute(builder: (_) => const MessagesScreen()),
+                    ),
+                    child: Container(
+                      width: 38,
+                      height: 38,
+                      decoration: BoxDecoration(
+                        color: context.cardBg,
+                        shape: BoxShape.circle,
+                        border: Border.all(color: context.softBorder),
+                      ),
+                      child: Stack(
+                        alignment: Alignment.center,
+                        children: [
+                          Icon(
+                            Icons.chat_bubble_outline_rounded,
+                            color: context.primaryText,
+                            size: 19,
+                          ),
+                          if (unreadMsgs > 0)
+                            Positioned(
+                              right: 7,
+                              top: 7,
+                              child: Container(
+                                width: 8,
+                                height: 8,
+                                decoration: const BoxDecoration(
+                                  color: AppColors.primaryBlue,
+                                  shape: BoxShape.circle,
+                                ),
+                              ),
+                            ),
+                        ],
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 7),
                   InkWell(
                     borderRadius: BorderRadius.circular(24),
                     onTap: () => onNavigateTab(4),
                     child: AvatarBadge(
                       initials: user.initials,
                       size: 38,
+                      avatar: state.avatarById(user.avatarId),
                       bgColor: AppColors.navyDark,
                     ),
                   ),
-                  const SizedBox(width: 8),
+                  const SizedBox(width: 7),
                   InkWell(
                     borderRadius: BorderRadius.circular(24),
                     onTap: () => onNavigateTab(3),
@@ -130,7 +173,7 @@ class HomeScreen extends StatelessWidget {
                       children: [
                         Expanded(
                           child: Text(
-                            'Şəxsi məlumatlar',
+                            state.tr('personal_info'),
                             style: TextStyle(
                               fontSize: 16.5,
                               fontWeight: FontWeight.w700,
@@ -153,7 +196,7 @@ class HomeScreen extends StatelessWidget {
                               borderRadius: BorderRadius.circular(14),
                             ),
                             child: Text(
-                              'Profili redaktə et',
+                              state.tr('edit_profile'),
                               style: TextStyle(
                                 fontSize: 12,
                                 fontWeight: FontWeight.w600,
@@ -188,7 +231,6 @@ class HomeScreen extends StatelessWidget {
               ),
               const SizedBox(height: 14),
 
-              // Two-column Summary + Dynamic Baza Elanlar
               IntrinsicHeight(
                 child: Row(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -213,7 +255,7 @@ class HomeScreen extends StatelessWidget {
                             mainAxisAlignment: MainAxisAlignment.spaceBetween,
                             children: [
                               Text(
-                                'Cari növbə\nxülasəsi',
+                                state.tr('shift_summary'),
                                 style: TextStyle(
                                   fontSize: 16,
                                   fontWeight: FontWeight.w700,
@@ -237,8 +279,8 @@ class HomeScreen extends StatelessWidget {
                                   const SizedBox(width: 6),
                                   StatusPill(
                                     text: monthShifts.isNotEmpty
-                                        ? 'Aktiv'
-                                        : 'Boşdur',
+                                        ? state.tr('active')
+                                        : state.tr('empty'),
                                     bgColor: context.isDark
                                         ? AppColors.green.withValues(alpha: 0.2)
                                         : AppColors.greenSoft,
@@ -276,9 +318,9 @@ class HomeScreen extends StatelessWidget {
                               children: [
                                 Expanded(
                                   child: Text(
-                                    'Baza Elanlar',
+                                    state.tr('base_announcements'),
                                     style: TextStyle(
-                                      fontSize: 15,
+                                      fontSize: 14.5,
                                       fontWeight: FontWeight.w700,
                                       color: context.primaryText,
                                     ),
@@ -333,37 +375,31 @@ class HomeScreen extends StatelessWidget {
                                         );
                                       }
                                     },
-                                    child: Column(
+                                    child: Row(
                                       crossAxisAlignment:
                                           CrossAxisAlignment.start,
                                       children: [
-                                        Row(
-                                          crossAxisAlignment:
-                                              CrossAxisAlignment.start,
-                                          children: [
-                                            Expanded(
-                                              child: Text(
-                                                ann.title,
-                                                maxLines: 2,
-                                                overflow: TextOverflow.ellipsis,
-                                                style: TextStyle(
-                                                  fontSize: 12,
-                                                  fontWeight: FontWeight.w600,
-                                                  color: context.primaryText,
-                                                ),
-                                              ),
+                                        Expanded(
+                                          child: Text(
+                                            ann.title,
+                                            maxLines: 2,
+                                            overflow: TextOverflow.ellipsis,
+                                            style: TextStyle(
+                                              fontSize: 12,
+                                              fontWeight: FontWeight.w600,
+                                              color: context.primaryText,
                                             ),
-                                            const SizedBox(width: 4),
-                                            StatusPill(
-                                              text: isNew ? 'Yeni' : 'Aktiv',
-                                              bgColor: isNew
-                                                  ? AppColors.greenSoft
-                                                  : const Color(0xFFDCEAFE),
-                                              textColor: isNew
-                                                  ? AppColors.green
-                                                  : AppColors.primaryBlue,
-                                            ),
-                                          ],
+                                          ),
+                                        ),
+                                        const SizedBox(width: 4),
+                                        StatusPill(
+                                          text: isNew ? 'Yeni' : 'Aktiv',
+                                          bgColor: isNew
+                                              ? AppColors.greenSoft
+                                              : const Color(0xFFDCEAFE),
+                                          textColor: isNew
+                                              ? AppColors.green
+                                              : AppColors.primaryBlue,
                                         ),
                                       ],
                                     ),
@@ -379,9 +415,9 @@ class HomeScreen extends StatelessWidget {
               ),
               const SizedBox(height: 18),
 
-              // STRICT REQUIREMENT: ONLY "Ayarlar" in Sürətli keçidlər!
+              // Sürətli keçidlər — STRICTLY ONLY "Ayarlar"!
               Text(
-                'Sürətli keçidlər',
+                state.tr('quick_links'),
                 style: TextStyle(
                   fontSize: 16.5,
                   fontWeight: FontWeight.w700,
@@ -391,11 +427,9 @@ class HomeScreen extends StatelessWidget {
               const SizedBox(height: 10),
               InkWell(
                 borderRadius: BorderRadius.circular(18),
-                onTap: () {
-                  Navigator.of(context).push(
-                    MaterialPageRoute(builder: (_) => const SettingsScreen()),
-                  );
-                },
+                onTap: () => Navigator.of(context).push(
+                  MaterialPageRoute(builder: (_) => const SettingsScreen()),
+                ),
                 child: Container(
                   padding: const EdgeInsets.symmetric(vertical: 18),
                   decoration: BoxDecoration(
@@ -422,7 +456,7 @@ class HomeScreen extends StatelessWidget {
                       ),
                       const SizedBox(height: 8),
                       Text(
-                        'Ayarlar',
+                        state.tr('settings'),
                         style: TextStyle(
                           fontSize: 14,
                           fontWeight: FontWeight.w600,
@@ -435,7 +469,6 @@ class HomeScreen extends StatelessWidget {
               ),
               const SizedBox(height: 18),
 
-              // Upcoming My Shifts Preview Card
               InkWell(
                 borderRadius: BorderRadius.circular(20),
                 onTap: () => onNavigateTab(2),
@@ -453,7 +486,7 @@ class HomeScreen extends StatelessWidget {
                         children: [
                           Expanded(
                             child: Text(
-                              'Növbələrim',
+                              state.tr('my_shifts'),
                               style: TextStyle(
                                 fontSize: 16.5,
                                 fontWeight: FontWeight.w700,
@@ -462,8 +495,8 @@ class HomeScreen extends StatelessWidget {
                             ),
                           ),
                           Text(
-                            'Hamısına bax',
-                            style: TextStyle(
+                            state.tr('see_all'),
+                            style: const TextStyle(
                               fontSize: 12.5,
                               color: AppColors.primaryBlue,
                               fontWeight: FontWeight.w600,

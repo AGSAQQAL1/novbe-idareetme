@@ -4,6 +4,7 @@ import '../../core/theme.dart';
 import '../../models/models.dart';
 import '../../state/app_state.dart';
 import '../../widgets/common_widgets.dart';
+import '../messages/chat_screen.dart';
 import '../rooms/room_detail_screen.dart';
 
 class UserProfileScreen extends StatelessWidget {
@@ -12,7 +13,6 @@ class UserProfileScreen extends StatelessWidget {
 
   void _inviteSheet(BuildContext context, AppUser targetUser) {
     final state = context.read<AppState>();
-    // Owner can invite to ALL rooms: Açıq, Şifrəli, AND Tam gizli!
     final rooms = state.invitableRoomsByCurrentUser();
     showModalBottomSheet(
       context: context,
@@ -24,7 +24,8 @@ class UserProfileScreen extends StatelessWidget {
           children: [
             Text(
               '${targetUser.fullName} — Otağıma dəvət et',
-              style: const TextStyle(fontSize: 16.5, fontWeight: FontWeight.w700),
+              style:
+                  const TextStyle(fontSize: 16.5, fontWeight: FontWeight.w700),
             ),
             const SizedBox(height: 4),
             Text(
@@ -35,7 +36,8 @@ class UserProfileScreen extends StatelessWidget {
             if (rooms.isEmpty)
               const Padding(
                 padding: EdgeInsets.all(14),
-                child: Text('Dəvət göndərmək üçün sahib/moderator olduğunuz otaq yoxdur.'),
+                child: Text(
+                    'Dəvət göndərmək üçün sahib/moderator olduğunuz otaq yoxdur.'),
               )
             else
               Flexible(
@@ -43,7 +45,11 @@ class UserProfileScreen extends StatelessWidget {
                   shrinkWrap: true,
                   children: rooms.map((r) {
                     return ListTile(
-                      leading: RoomIconTile(iconKey: r.iconKey, size: 42),
+                      leading: RoomIconTile(
+                        iconKey: r.iconKey,
+                        size: 42,
+                        avatar: state.avatarById(r.avatarId),
+                      ),
                       title: Text(r.name),
                       subtitle: Text('${r.roomType.label} • ${r.hospitalName}'),
                       trailing: const Icon(Icons.send_rounded,
@@ -75,7 +81,6 @@ class UserProfileScreen extends StatelessWidget {
 
   void _joinSheet(BuildContext context, AppUser targetUser) {
     final state = context.read<AppState>();
-    // STRICT RULE: "Otağına qoşul" shows ONLY Açıq (public) and Şifrəli (password) rooms!
     final rooms = state.joinableRoomsOfUser(targetUser.id);
     showModalBottomSheet(
       context: context,
@@ -87,7 +92,8 @@ class UserProfileScreen extends StatelessWidget {
           children: [
             Text(
               '${targetUser.fullName} — Otaqları',
-              style: const TextStyle(fontSize: 16.5, fontWeight: FontWeight.w700),
+              style:
+                  const TextStyle(fontSize: 16.5, fontWeight: FontWeight.w700),
             ),
             const SizedBox(height: 12),
             if (rooms.isEmpty)
@@ -101,11 +107,16 @@ class UserProfileScreen extends StatelessWidget {
                   shrinkWrap: true,
                   children: rooms.map((r) {
                     return ListTile(
-                      leading: RoomIconTile(iconKey: r.iconKey, size: 42),
+                      leading: RoomIconTile(
+                        iconKey: r.iconKey,
+                        size: 42,
+                        avatar: state.avatarById(r.avatarId),
+                      ),
                       title: Text(r.name),
-                      subtitle: Text('${r.roomType.label} • ${r.memberIds.length} iştirakçı'),
+                      subtitle: Text(
+                          '${r.roomType.label} • ${r.memberIds.length} iştirakçı'),
                       trailing: PrivacyLockIcon(roomType: r.roomType),
-                      onTap: () async {
+                      onTap: () {
                         Navigator.pop(ctx);
                         if (r.memberIds.contains(state.currentUserId)) {
                           Navigator.of(context).push(
@@ -119,11 +130,12 @@ class UserProfileScreen extends StatelessWidget {
                           final err = state.joinRoom(r.id);
                           ScaffoldMessenger.of(context).showSnackBar(
                             SnackBar(
-                              content: Text(err ?? '"${r.name}" otağına qoşuldunuz!'),
+                              content: Text(
+                                  err ?? '"${r.name}" otağına qoşuldunuz!'),
                             ),
                           );
                         } else {
-                          _promptPassword(context, r);
+                          _promptPasswordOrRequest(context, r);
                         }
                       },
                     );
@@ -136,7 +148,7 @@ class UserProfileScreen extends StatelessWidget {
     );
   }
 
-  void _promptPassword(BuildContext context, Room r) {
+  void _promptPasswordOrRequest(BuildContext context, Room r) {
     final passCtrl = TextEditingController();
     final state = context.read<AppState>();
     showDialog(
@@ -146,19 +158,29 @@ class UserProfileScreen extends StatelessWidget {
         content: TextField(
           controller: passCtrl,
           obscureText: true,
-          decoration: const InputDecoration(hintText: 'Otaq şifrəsini daxil edin'),
+          decoration:
+              const InputDecoration(hintText: 'Otaq şifrəsini daxil edin'),
         ),
         actions: [
           TextButton(
-            onPressed: () => Navigator.pop(ctx),
-            child: const Text('Ləğv et'),
+            onPressed: () {
+              final err = state.sendJoinRequest(r.id);
+              Navigator.pop(ctx);
+              ScaffoldMessenger.of(context).showSnackBar(
+                SnackBar(
+                  content: Text(err ?? 'Giriş sorğusu otaq sahibinə göndərildi.'),
+                ),
+              );
+            },
+            child: const Text('Sorğu göndər'),
           ),
           ElevatedButton(
             onPressed: () {
               final err = state.joinRoom(r.id, password: passCtrl.text);
               Navigator.pop(ctx);
               ScaffoldMessenger.of(context).showSnackBar(
-                SnackBar(content: Text(err ?? '"${r.name}" otağına qoşuldunuz!')),
+                SnackBar(
+                    content: Text(err ?? '"${r.name}" otağına qoşuldunuz!')),
               );
             },
             style: ElevatedButton.styleFrom(minimumSize: const Size(100, 42)),
@@ -173,7 +195,8 @@ class UserProfileScreen extends StatelessWidget {
   Widget build(BuildContext context) {
     final state = context.watch<AppState>();
     final user = state.userById(userId);
-    if (user == null) {
+    final me = state.currentUser;
+    if (user == null || me == null) {
       return Scaffold(
         appBar: AppBar(title: const Text('Profil')),
         body: const Center(child: Text('İstifadəçi tapılmadı.')),
@@ -181,18 +204,54 @@ class UserProfileScreen extends StatelessWidget {
     }
 
     final joinable = state.joinableRoomsOfUser(user.id);
+    final isBlocked = me.blockedUserIds.contains(user.id);
 
     return Scaffold(
       appBar: AppBar(
         backgroundColor: AppColors.navy,
         foregroundColor: Colors.white,
-        title: const Text('Profil', style: TextStyle(color: Colors.white)),
+        title: Text(state.tr('nav_profile'),
+            style: const TextStyle(color: Colors.white)),
+        actions: [
+          PopupMenuButton<String>(
+            icon: const Icon(Icons.more_vert_rounded, color: Colors.white),
+            onSelected: (v) {
+              if (v == 'block') {
+                state.togglePersonalBlock(user.id);
+                ScaffoldMessenger.of(context).showSnackBar(
+                  SnackBar(
+                    content: Text(
+                      isBlocked
+                          ? '${user.fullName} blokdan çıxarıldı.'
+                          : '${user.fullName} bloklandı.',
+                    ),
+                  ),
+                );
+              }
+            },
+            itemBuilder: (_) => [
+              PopupMenuItem(
+                value: 'block',
+                child: Text(
+                  isBlocked ? 'Blokdan çıxar' : 'Bu istifadəçini blokla',
+                  style: TextStyle(
+                    color: isBlocked ? AppColors.green : AppColors.red,
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ],
       ),
       body: ListView(
         padding: const EdgeInsets.all(18),
         children: [
           Center(
-            child: AvatarBadge(initials: user.initials, size: 86),
+            child: AvatarBadge(
+              initials: user.initials,
+              size: 86,
+              avatar: state.avatarById(user.avatarId),
+            ),
           ),
           const SizedBox(height: 12),
           Center(
@@ -208,7 +267,8 @@ class UserProfileScreen extends StatelessWidget {
           const SizedBox(height: 8),
           Center(
             child: StatusPill(
-              text: 'İxtisas: ${user.specialty}',
+              text:
+                  'İxtisas: ${user.specialty}${user.department.isNotEmpty ? ' • ${user.department}' : ''}',
               bgColor: context.isDark
                   ? AppColors.surfaceTintDark
                   : const Color(0xFFE7ECF6),
@@ -224,37 +284,49 @@ class UserProfileScreen extends StatelessWidget {
               ),
             ),
           ],
-          const SizedBox(height: 20),
+          const SizedBox(height: 18),
 
-          // STRICT REQUIREMENT: Two primary action buttons on other user's profile
           Row(
             children: [
               Expanded(
                 child: ElevatedButton.icon(
                   onPressed: () => _inviteSheet(context, user),
-                  icon: const Icon(Icons.person_add_alt_1_rounded, size: 18),
-                  label: const Text('Otağıma dəvət et',
-                      style: TextStyle(fontSize: 12.5)),
+                  icon: const Icon(Icons.person_add_alt_1_rounded, size: 17),
+                  label: Text(state.tr('invite_to_room'),
+                      style: const TextStyle(fontSize: 12)),
                   style: ElevatedButton.styleFrom(
                     backgroundColor: AppColors.navy,
-                    minimumSize: const Size(0, 48),
+                    minimumSize: const Size(0, 46),
                   ),
                 ),
               ),
-              const SizedBox(width: 10),
+              const SizedBox(width: 8),
               Expanded(
                 child: ElevatedButton.icon(
                   onPressed: () => _joinSheet(context, user),
-                  icon: const Icon(Icons.meeting_room_outlined, size: 18),
-                  label: const Text('Otağına qoşul',
-                      style: TextStyle(fontSize: 12.5)),
+                  icon: const Icon(Icons.meeting_room_outlined, size: 17),
+                  label: Text(state.tr('join_room'),
+                      style: const TextStyle(fontSize: 12)),
                   style: ElevatedButton.styleFrom(
                     backgroundColor: AppColors.teal,
-                    minimumSize: const Size(0, 48),
+                    minimumSize: const Size(0, 46),
                   ),
                 ),
               ),
             ],
+          ),
+          const SizedBox(height: 10),
+          OutlinedButton.icon(
+            onPressed: () => Navigator.of(context).push(
+              MaterialPageRoute(
+                builder: (_) => ChatScreen(otherUserId: user.id),
+              ),
+            ),
+            icon: const Icon(Icons.chat_bubble_outline_rounded, size: 18),
+            label: Text(state.tr('new_message')),
+            style: OutlinedButton.styleFrom(
+              minimumSize: const Size(double.infinity, 44),
+            ),
           ),
           const SizedBox(height: 22),
 
@@ -282,10 +354,15 @@ class UserProfileScreen extends StatelessWidget {
                   border: Border.all(color: context.softBorder),
                 ),
                 child: ListTile(
-                  leading: RoomIconTile(iconKey: r.iconKey, size: 42),
+                  leading: RoomIconTile(
+                    iconKey: r.iconKey,
+                    size: 42,
+                    avatar: state.avatarById(r.avatarId),
+                  ),
                   title: Text(r.name,
                       style: const TextStyle(fontWeight: FontWeight.w700)),
-                  subtitle: Text('${r.hospitalName} • ${r.memberIds.length} üzv'),
+                  subtitle:
+                      Text('${r.hospitalName} • ${r.memberIds.length} üzv'),
                   trailing: PrivacyLockIcon(roomType: r.roomType),
                 ),
               ),

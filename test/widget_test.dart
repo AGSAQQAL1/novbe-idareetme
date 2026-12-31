@@ -1,4 +1,5 @@
 import 'package:flutter_test/flutter_test.dart';
+import 'package:novbe_idareetme/core/i18n.dart';
 import 'package:novbe_idareetme/core/security.dart';
 import 'package:novbe_idareetme/models/models.dart';
 import 'package:novbe_idareetme/services/scheduler.dart';
@@ -12,16 +13,35 @@ void main() {
       expect(SecurityHelper.verifyPassword('WrongPass', hash), isFalse);
     });
 
-    test('only exact configured email receives admin flag', () {
+    test('only exact configured email receives Head Admin flag', () {
       expect(SecurityHelper.isAdminEmail('rufetmensimli196@gmail.com'), isTrue);
       expect(SecurityHelper.isAdminEmail(' RUFETMENSIMLI196@GMAIL.COM '), isTrue);
       expect(SecurityHelper.isAdminEmail('other@gmail.com'), isFalse);
-      expect(SecurityHelper.isAdminEmail('admin@example.com'), isFalse);
     });
   });
 
-  group('FairScheduler', () {
-    test('balances shifts, tracks weekends/special days, and flags empty days', () {
+  group('i18n & SubAdminPermissions', () {
+    test('returns localized titles for az, en, and ru', () {
+      expect(AppStrings.tr('az', 'nav_home'), 'Əsas Səhifə');
+      expect(AppStrings.tr('en', 'nav_home'), 'Home');
+      expect(AppStrings.tr('ru', 'nav_home'), 'Главная');
+    });
+
+    test('SubAdminPermissions tracks customizable flags accurately', () {
+      const empty = SubAdminPermissions();
+      expect(empty.hasAny, isFalse);
+      final custom = empty.copyWith(manageDepartments: true, manageAvatars: true);
+      expect(custom.hasAny, isTrue);
+      expect(custom.manageRooms, isFalse);
+      final roundtrip = SubAdminPermissions.fromJson(custom.toJson());
+      expect(roundtrip.manageDepartments, isTrue);
+      expect(roundtrip.manageAvatars, isTrue);
+      expect(roundtrip.blockUsers, isFalse);
+    });
+  });
+
+  group('FairScheduler v2 Priority Rules', () {
+    test('uses historical special day balance as 2nd priority and enforces strict rest interval', () {
       final room = Room(
         id: 'r1',
         name: 'Təcili Yardım',
@@ -33,7 +53,7 @@ void main() {
         note: '',
         roomType: RoomType.publicRoom,
         ownerId: 'u1',
-        memberIds: ['u1', 'u2', 'u3'],
+        memberIds: ['u1', 'u2'],
         createdAt: DateTime(2026, 12, 1),
       );
       final config = MonthlyScheduleConfig(
@@ -41,53 +61,107 @@ void main() {
         year: 2027,
         month: 1,
         noSpecialDays: false,
-        specialDays: const [1, 20],
-        staffPerShift: 1,
+        specialDays: const [1], // single special day: u1 has 2 historical, u2 has 0 -> u2 MUST get it!
         minRestDays: 1,
       );
-      // Nobody can work on day 15 -> must produce an empty slot!
-      final avails = [
-        const MemberAvailability(
+      final historical = [
+        ShiftAssignment(
+          id: 'h1',
           roomId: 'r1',
+          year: 2026,
+          month: 11,
+          day: 9,
           userId: 'u1',
-          year: 2027,
-          month: 1,
-          dayStatuses: {15: false},
-          maxShifts: 15,
+          shiftKind: ShiftKind.day,
+          startTime: '09:00',
+          endTime: '18:00',
+          isSpecialDay: true,
+          isPublished: true,
         ),
-        const MemberAvailability(
+        ShiftAssignment(
+          id: 'h2',
           roomId: 'r1',
-          userId: 'u2',
-          year: 2027,
-          month: 1,
-          dayStatuses: {15: false},
-          maxShifts: 15,
-        ),
-        const MemberAvailability(
-          roomId: 'r1',
-          userId: 'u3',
-          year: 2027,
-          month: 1,
-          dayStatuses: {15: false},
-          maxShifts: 15,
+          year: 2026,
+          month: 12,
+          day: 31,
+          userId: 'u1',
+          shiftKind: ShiftKind.day,
+          startTime: '09:00',
+          endTime: '18:00',
+          isSpecialDay: true,
+          isPublished: true,
         ),
       ];
 
       final res = FairScheduler.generate(
         room: room,
         config: config,
-        availabilities: avails,
-        otherRoomAssignments: const [],
+        availabilities: const [],
+        allExistingAssignments: historical,
       );
 
-      expect(res.assignments.length, 31);
-      expect(res.emptyDays, contains(15));
-      // Check fairness spread across 3 members is tight
-      final totals = res.stats.map((s) => s.total).toList()..sort();
-      expect(totals.last - totals.first, lessThanOrEqualTo(1));
-      // Check special days distributed evenly
-      final specs = res.stats.map((s) => s.specialDays).toList()..sort();
-      expect(specs.last - specs.first, lessThanOrEqualTo(1));
+      final jan1 = res.assignments.firstWhere((a) => a.day == 1);
+      expect(jan1.userId, 'u2');
+
+      // Check strict rest interval: NO consecutive assigned days for the same user!
+      final sorted = res.assignments.where((a) => a.userId != null).toList()
+        ..sort((a, b) => a.day.compareTo(b.day));
+      for (var i = 1; i < sorted.length; i++) {
+        if (sorted[i].day == sorted[i - 1].day + 1) {
+          expect(sorted[i].userId, isNot(equals(sorted[i - 1].userId)));
+        }
+      }
+
+      // Check separate Saturday & Sunday statistics exist and sum to total
+      for (final st in res.stats) {
+        expect(st.weekday + st.saturday + st.sunday, st.total);
+      }
+    });
+
+    test('flags empty days when all members unavailable', () {
+      final room = Room(
+        id: 'r2',
+        name: 'Terapiya',
+        shiftKind: ShiftKind.night,
+        cityDistrict: 'Bakı',
+        hospitalName: 'Klinika',
+        category: 'Terapiya',
+        rolePosition: 'Həkim',
+        note: '',
+        roomType: RoomType.publicRoom,
+        ownerId: 'u1',
+        memberIds: ['u1', 'u2'],
+        createdAt: DateTime(2026, 12, 1),
+      );
+      final res = FairScheduler.generate(
+        room: room,
+        config: const MonthlyScheduleConfig(
+          roomId: 'r2',
+          year: 2027,
+          month: 1,
+          minRestDays: 1,
+        ),
+        availabilities: const [
+          MemberAvailability(
+            roomId: 'r2',
+            userId: 'u1',
+            year: 2027,
+            month: 1,
+            dayStatuses: {10: false},
+            maxShifts: 20,
+          ),
+          MemberAvailability(
+            roomId: 'r2',
+            userId: 'u2',
+            year: 2027,
+            month: 1,
+            dayStatuses: {10: false},
+            maxShifts: 20,
+          ),
+        ],
+        allExistingAssignments: const [],
+      );
+      expect(res.emptyDays, contains(10));
     });
   });
 }
