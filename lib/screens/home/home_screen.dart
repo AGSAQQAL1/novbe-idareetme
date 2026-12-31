@@ -1,0 +1,560 @@
+import 'package:flutter/material.dart';
+import 'package:provider/provider.dart';
+import '../../core/az_dates.dart';
+import '../../core/theme.dart';
+import '../../models/models.dart';
+import '../../state/app_state.dart';
+import '../../widgets/common_widgets.dart';
+import '../rooms/room_detail_screen.dart';
+import '../settings/settings_screen.dart';
+
+class HomeScreen extends StatelessWidget {
+  final ValueChanged<int> onNavigateTab;
+  const HomeScreen({super.key, required this.onNavigateTab});
+
+  @override
+  Widget build(BuildContext context) {
+    final state = context.watch<AppState>();
+    final user = state.currentUser;
+    if (user == null) return const SizedBox.shrink();
+
+    final now = DateTime.now();
+    final targetDate = DateTime(now.year, now.month + 1, 1);
+    final monthShifts = state.myShiftsForMonth(targetDate.year, targetDate.month);
+    final currentMonthShifts = state.myShiftsForMonth(now.year, now.month);
+    final allUpcoming = [...currentMonthShifts, ...monthShifts];
+    final unread = state.unreadNotificationCount;
+    final bazaFeed = state.baseAnnouncements().take(2).toList();
+
+    return Scaffold(
+      backgroundColor: context.pageBg,
+      body: SafeArea(
+        child: RefreshIndicator(
+          onRefresh: () async {
+            await Future<void>.delayed(const Duration(milliseconds: 250));
+          },
+          child: ListView(
+            padding: const EdgeInsets.fromLTRB(18, 16, 18, 24),
+            children: [
+              // Top header matching mockup
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          'Xoş gəldiniz, ${user.firstName}',
+                          style: TextStyle(
+                            fontSize: 25,
+                            fontWeight: FontWeight.w800,
+                            color: context.primaryText,
+                            letterSpacing: -0.4,
+                          ),
+                        ),
+                        const SizedBox(height: 2),
+                        Text(
+                          'İdarəetmə paneli',
+                          style: TextStyle(
+                            fontSize: 15,
+                            color: context.mutedText,
+                            fontWeight: FontWeight.w500,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  InkWell(
+                    borderRadius: BorderRadius.circular(24),
+                    onTap: () => onNavigateTab(4),
+                    child: AvatarBadge(
+                      initials: user.initials,
+                      size: 38,
+                      bgColor: AppColors.navyDark,
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  InkWell(
+                    borderRadius: BorderRadius.circular(24),
+                    onTap: () => onNavigateTab(3),
+                    child: Container(
+                      width: 38,
+                      height: 38,
+                      decoration: BoxDecoration(
+                        color: context.cardBg,
+                        shape: BoxShape.circle,
+                        border: Border.all(color: context.softBorder),
+                      ),
+                      child: Stack(
+                        alignment: Alignment.center,
+                        children: [
+                          Icon(
+                            Icons.notifications_none_rounded,
+                            color: context.primaryText,
+                            size: 21,
+                          ),
+                          if (unread > 0)
+                            Positioned(
+                              right: 8,
+                              top: 8,
+                              child: Container(
+                                width: 8,
+                                height: 8,
+                                decoration: const BoxDecoration(
+                                  color: AppColors.red,
+                                  shape: BoxShape.circle,
+                                ),
+                              ),
+                            ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 18),
+
+              // Personal Info Card
+              Container(
+                padding: const EdgeInsets.all(18),
+                decoration: BoxDecoration(
+                  color: context.cardBg,
+                  borderRadius: BorderRadius.circular(20),
+                  border: Border.all(color: context.softBorder),
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
+                        Expanded(
+                          child: Text(
+                            'Şəxsi məlumatlar',
+                            style: TextStyle(
+                              fontSize: 16.5,
+                              fontWeight: FontWeight.w700,
+                              color: context.primaryText,
+                            ),
+                          ),
+                        ),
+                        InkWell(
+                          borderRadius: BorderRadius.circular(14),
+                          onTap: () => onNavigateTab(4),
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 12,
+                              vertical: 6,
+                            ),
+                            decoration: BoxDecoration(
+                              color: context.isDark
+                                  ? AppColors.surfaceTintDark
+                                  : const Color(0xFFEDF1F8),
+                              borderRadius: BorderRadius.circular(14),
+                            ),
+                            child: Text(
+                              'Profili redaktə et',
+                              style: TextStyle(
+                                fontSize: 12,
+                                fontWeight: FontWeight.w600,
+                                color: context.primaryText,
+                              ),
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 8),
+                    Text(
+                      user.fullName,
+                      style: TextStyle(
+                        fontSize: 14.5,
+                        fontWeight: FontWeight.w600,
+                        color: context.primaryText,
+                      ),
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      user.specialty,
+                      style: TextStyle(fontSize: 13.5, color: context.mutedText),
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      user.facility.isEmpty ? 'Əsas bölmə' : user.facility,
+                      style: TextStyle(fontSize: 13.5, color: context.mutedText),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 14),
+
+              // Two-column Summary + Dynamic Baza Elanlar
+              IntrinsicHeight(
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Expanded(
+                      child: InkWell(
+                        borderRadius: BorderRadius.circular(20),
+                        onTap: () => onNavigateTab(2),
+                        child: Container(
+                          padding: const EdgeInsets.all(16),
+                          decoration: BoxDecoration(
+                            color: context.tintBlueBg,
+                            borderRadius: BorderRadius.circular(20),
+                            border: Border.all(
+                              color: context.isDark
+                                  ? AppColors.borderDark
+                                  : const Color(0xFFC9D8F1),
+                            ),
+                          ),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                            children: [
+                              Text(
+                                'Cari növbə\nxülasəsi',
+                                style: TextStyle(
+                                  fontSize: 16,
+                                  fontWeight: FontWeight.w700,
+                                  color: context.primaryText,
+                                  height: 1.25,
+                                ),
+                              ),
+                              const SizedBox(height: 14),
+                              Row(
+                                children: [
+                                  Flexible(
+                                    child: Text(
+                                      AzDates.shortMonths[targetDate.month - 1],
+                                      style: TextStyle(
+                                        fontSize: 12.5,
+                                        color: context.mutedText,
+                                        fontWeight: FontWeight.w600,
+                                      ),
+                                    ),
+                                  ),
+                                  const SizedBox(width: 6),
+                                  StatusPill(
+                                    text: monthShifts.isNotEmpty
+                                        ? 'Aktiv'
+                                        : 'Boşdur',
+                                    bgColor: context.isDark
+                                        ? AppColors.green.withValues(alpha: 0.2)
+                                        : AppColors.greenSoft,
+                                    textColor: AppColors.green,
+                                  ),
+                                ],
+                              ),
+                              const SizedBox(height: 6),
+                              Text(
+                                '${monthShifts.length} növbə',
+                                style: TextStyle(
+                                  fontSize: 22,
+                                  fontWeight: FontWeight.w800,
+                                  color: context.primaryText,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: Container(
+                        padding: const EdgeInsets.all(14),
+                        decoration: BoxDecoration(
+                          color: context.cardBg,
+                          borderRadius: BorderRadius.circular(20),
+                          border: Border.all(color: context.softBorder),
+                        ),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Row(
+                              children: [
+                                Expanded(
+                                  child: Text(
+                                    'Baza Elanlar',
+                                    style: TextStyle(
+                                      fontSize: 15,
+                                      fontWeight: FontWeight.w700,
+                                      color: context.primaryText,
+                                    ),
+                                  ),
+                                ),
+                                InkWell(
+                                  borderRadius: BorderRadius.circular(10),
+                                  onTap: () => onNavigateTab(1),
+                                  child: Container(
+                                    padding: const EdgeInsets.all(4),
+                                    decoration: BoxDecoration(
+                                      color: context.isDark
+                                          ? AppColors.surfaceTintDark
+                                          : const Color(0xFFEDF1F8),
+                                      borderRadius: BorderRadius.circular(8),
+                                    ),
+                                    child: Icon(
+                                      Icons.sync_rounded,
+                                      size: 16,
+                                      color: context.primaryText,
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
+                            const SizedBox(height: 10),
+                            if (bazaFeed.isEmpty)
+                              Text(
+                                'Yeni aktiv elan yoxdur.',
+                                style: TextStyle(
+                                  fontSize: 12,
+                                  color: context.mutedText,
+                                ),
+                              )
+                            else
+                              ...bazaFeed.map((ann) {
+                                final isNew = DateTime.now()
+                                        .difference(ann.createdAt)
+                                        .inHours <
+                                    24;
+                                return Padding(
+                                  padding: const EdgeInsets.only(bottom: 8),
+                                  child: InkWell(
+                                    onTap: () {
+                                      final room = state.roomById(ann.roomId);
+                                      if (room != null) {
+                                        Navigator.of(context).push(
+                                          MaterialPageRoute(
+                                            builder: (_) =>
+                                                RoomDetailScreen(roomId: room.id),
+                                          ),
+                                        );
+                                      }
+                                    },
+                                    child: Column(
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.start,
+                                      children: [
+                                        Row(
+                                          crossAxisAlignment:
+                                              CrossAxisAlignment.start,
+                                          children: [
+                                            Expanded(
+                                              child: Text(
+                                                ann.title,
+                                                maxLines: 2,
+                                                overflow: TextOverflow.ellipsis,
+                                                style: TextStyle(
+                                                  fontSize: 12,
+                                                  fontWeight: FontWeight.w600,
+                                                  color: context.primaryText,
+                                                ),
+                                              ),
+                                            ),
+                                            const SizedBox(width: 4),
+                                            StatusPill(
+                                              text: isNew ? 'Yeni' : 'Aktiv',
+                                              bgColor: isNew
+                                                  ? AppColors.greenSoft
+                                                  : const Color(0xFFDCEAFE),
+                                              textColor: isNew
+                                                  ? AppColors.green
+                                                  : AppColors.primaryBlue,
+                                            ),
+                                          ],
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                );
+                              }),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 18),
+
+              // STRICT REQUIREMENT: ONLY "Ayarlar" in Sürətli keçidlər!
+              Text(
+                'Sürətli keçidlər',
+                style: TextStyle(
+                  fontSize: 16.5,
+                  fontWeight: FontWeight.w700,
+                  color: context.primaryText,
+                ),
+              ),
+              const SizedBox(height: 10),
+              InkWell(
+                borderRadius: BorderRadius.circular(18),
+                onTap: () {
+                  Navigator.of(context).push(
+                    MaterialPageRoute(builder: (_) => const SettingsScreen()),
+                  );
+                },
+                child: Container(
+                  padding: const EdgeInsets.symmetric(vertical: 18),
+                  decoration: BoxDecoration(
+                    color: context.cardBg,
+                    borderRadius: BorderRadius.circular(18),
+                    border: Border.all(color: context.softBorder),
+                  ),
+                  child: Column(
+                    children: [
+                      Container(
+                        width: 46,
+                        height: 46,
+                        decoration: BoxDecoration(
+                          color: context.isDark
+                              ? AppColors.surfaceTintDark
+                              : const Color(0xFFE9EEF7),
+                          shape: BoxShape.circle,
+                        ),
+                        child: Icon(
+                          Icons.settings_outlined,
+                          color: context.primaryText,
+                          size: 24,
+                        ),
+                      ),
+                      const SizedBox(height: 8),
+                      Text(
+                        'Ayarlar',
+                        style: TextStyle(
+                          fontSize: 14,
+                          fontWeight: FontWeight.w600,
+                          color: context.primaryText,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+              const SizedBox(height: 18),
+
+              // Upcoming My Shifts Preview Card
+              InkWell(
+                borderRadius: BorderRadius.circular(20),
+                onTap: () => onNavigateTab(2),
+                child: Container(
+                  padding: const EdgeInsets.all(18),
+                  decoration: BoxDecoration(
+                    color: context.cardBg,
+                    borderRadius: BorderRadius.circular(20),
+                    border: Border.all(color: context.softBorder),
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
+                        children: [
+                          Expanded(
+                            child: Text(
+                              'Növbələrim',
+                              style: TextStyle(
+                                fontSize: 16.5,
+                                fontWeight: FontWeight.w700,
+                                color: context.primaryText,
+                              ),
+                            ),
+                          ),
+                          Text(
+                            'Hamısına bax',
+                            style: TextStyle(
+                              fontSize: 12.5,
+                              color: AppColors.primaryBlue,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 12),
+                      if (allUpcoming.isEmpty)
+                        Text(
+                          'Təsdiqlənmiş növbə yoxdur.',
+                          style: TextStyle(color: context.mutedText),
+                        )
+                      else
+                        Container(
+                          decoration: BoxDecoration(
+                            color: context.isDark
+                                ? const Color(0xFF141D2E)
+                                : const Color(0xFFF3F5FA),
+                            borderRadius: BorderRadius.circular(14),
+                          ),
+                          child: Column(
+                            children: allUpcoming.take(3).map((s) {
+                              final roomName =
+                                  state.roomById(s.roomId)?.name ?? 'Növbə';
+                              return Padding(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 14,
+                                  vertical: 11,
+                                ),
+                                child: Row(
+                                  children: [
+                                    SizedBox(
+                                      width: 82,
+                                      child: Text(
+                                        AzDates.dayMonth(s.month, s.day),
+                                        style: TextStyle(
+                                          fontWeight: FontWeight.w600,
+                                          fontSize: 13.5,
+                                          color: context.primaryText,
+                                        ),
+                                      ),
+                                    ),
+                                    _pipe(context),
+                                    Expanded(
+                                      child: Text(
+                                        '${s.startTime} - ${s.endTime}',
+                                        style: TextStyle(
+                                          fontSize: 13,
+                                          color: context.primaryText,
+                                        ),
+                                      ),
+                                    ),
+                                    _pipe(context),
+                                    Flexible(
+                                      child: Text(
+                                        roomName,
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: TextStyle(
+                                          fontSize: 12.5,
+                                          fontWeight: FontWeight.w600,
+                                          color: s.shiftKind == ShiftKind.night
+                                              ? AppColors.purple
+                                              : AppColors.navy,
+                                        ),
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              );
+                            }).toList(),
+                          ),
+                        ),
+                    ],
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _pipe(BuildContext context) {
+    return Container(
+      margin: const EdgeInsets.symmetric(horizontal: 8),
+      width: 1,
+      height: 16,
+      color: context.softBorder,
+    );
+  }
+}

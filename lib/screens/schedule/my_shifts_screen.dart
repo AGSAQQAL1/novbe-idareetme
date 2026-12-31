@@ -1,0 +1,497 @@
+import 'package:flutter/material.dart';
+import 'package:provider/provider.dart';
+import '../../core/az_dates.dart';
+import '../../core/theme.dart';
+import '../../models/models.dart';
+import '../../state/app_state.dart';
+import '../../widgets/common_widgets.dart';
+import '../rooms/room_detail_screen.dart';
+
+class MyShiftsScreen extends StatefulWidget {
+  const MyShiftsScreen({super.key});
+
+  @override
+  State<MyShiftsScreen> createState() => _MyShiftsScreenState();
+}
+
+class _MyShiftsScreenState extends State<MyShiftsScreen> {
+  late int _year;
+  late int _month;
+  int? _selectedDay;
+
+  @override
+  void initState() {
+    super.initState();
+    final next = DateTime(DateTime.now().year, DateTime.now().month + 1, 1);
+    _year = next.year;
+    _month = next.month;
+  }
+
+  void _shiftMonth(int delta) {
+    final d = DateTime(_year, _month + delta, 1);
+    setState(() {
+      _year = d.year;
+      _month = d.month;
+      _selectedDay = null;
+    });
+  }
+
+  void _showDaySheet(
+    BuildContext context,
+    int day,
+    List<ShiftAssignment> shifts,
+    bool isConflict,
+  ) {
+    final state = context.read<AppState>();
+    showModalBottomSheet(
+      context: context,
+      builder: (ctx) => Padding(
+        padding: const EdgeInsets.fromLTRB(20, 20, 20, 28),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Text(
+                  AzDates.fullNumeric(DateTime(_year, _month, day)),
+                  style: const TextStyle(
+                      fontSize: 18, fontWeight: FontWeight.w800),
+                ),
+                const SizedBox(width: 8),
+                if (isConflict)
+                  const StatusPill(
+                    text: 'Toqquşma!',
+                    bgColor: AppColors.redSoft,
+                    textColor: AppColors.red,
+                  ),
+              ],
+            ),
+            const SizedBox(height: 6),
+            if (isConflict)
+              const Padding(
+                padding: EdgeInsets.only(bottom: 10),
+                child: Text(
+                  'Fərqli otaqlarda eyni günə / üst-üstə düşən növbələr təyin edilib:',
+                  style: TextStyle(
+                    fontSize: 13,
+                    color: AppColors.red,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ),
+            if (shifts.isEmpty)
+              Padding(
+                padding: const EdgeInsets.symmetric(vertical: 14),
+                child: Text(
+                  'Bu günə təsdiqlənmiş növbəniz yoxdur.',
+                  style: TextStyle(color: context.mutedText),
+                ),
+              )
+            else
+              ...shifts.map((s) {
+                final room = state.roomById(s.roomId);
+                return Container(
+                  margin: const EdgeInsets.only(bottom: 10),
+                  padding: const EdgeInsets.all(12),
+                  decoration: BoxDecoration(
+                    color: isConflict
+                        ? AppColors.redSoft.withValues(alpha: 0.55)
+                        : context.tintBlueBg.withValues(alpha: 0.4),
+                    borderRadius: BorderRadius.circular(14),
+                    border: Border.all(
+                      color: isConflict
+                          ? AppColors.red.withValues(alpha: 0.5)
+                          : context.softBorder,
+                    ),
+                  ),
+                  child: Row(
+                    children: [
+                      RoomIconTile(iconKey: room?.iconKey ?? 'medical', size: 42),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              room?.name ?? 'Otaq',
+                              style: const TextStyle(
+                                fontWeight: FontWeight.w700,
+                                fontSize: 14.5,
+                              ),
+                            ),
+                            Text(
+                              '${s.shiftKind.label} • ${s.startTime} - ${s.endTime}',
+                              style: const TextStyle(fontSize: 12.5),
+                            ),
+                            if (room != null)
+                              Text(
+                                room.hospitalName,
+                                style: TextStyle(
+                                  fontSize: 11.5,
+                                  color: context.mutedText,
+                                ),
+                              ),
+                          ],
+                        ),
+                      ),
+                      PopupMenuButton<String>(
+                        onSelected: (v) {
+                          Navigator.pop(ctx);
+                          if (v == 'open' && room != null) {
+                            Navigator.of(context).push(
+                              MaterialPageRoute(
+                                builder: (_) =>
+                                    RoomDetailScreen(roomId: room.id),
+                              ),
+                            );
+                          } else if (v == 'absent') {
+                            state.reportAbsence(s.id);
+                            ScaffoldMessenger.of(context).showSnackBar(
+                              const SnackBar(
+                                content: Text(
+                                    'Gələ bilməmə barədə otaq sahibinə və iştirakçılara xəbər verildi.'),
+                              ),
+                            );
+                          }
+                        },
+                        itemBuilder: (_) => const [
+                          PopupMenuItem(
+                              value: 'open', child: Text('Otağa keç')),
+                          PopupMenuItem(
+                            value: 'absent',
+                            child: Text('Gələ bilmirəm',
+                                style: TextStyle(color: AppColors.red)),
+                          ),
+                        ],
+                      ),
+                    ],
+                  ),
+                );
+              }),
+          ],
+        ),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final state = context.watch<AppState>();
+    final shifts = state.myShiftsForMonth(_year, _month);
+    final conflicts = state.conflictsForMonth(_year, _month);
+    final daysCount = AzDates.daysInMonth(_year, _month);
+    final firstWeekday = DateTime(_year, _month, 1).weekday; // 1=Mon..7=Sun
+
+    final byDay = <int, List<ShiftAssignment>>{};
+    for (final s in shifts) {
+      byDay.putIfAbsent(s.day, () => []).add(s);
+    }
+
+    return Scaffold(
+      appBar: AppBar(title: const Text('Növbələrim')),
+      body: ListView(
+        padding: const EdgeInsets.fromLTRB(16, 6, 16, 24),
+        children: [
+          // Month navigator
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+            decoration: BoxDecoration(
+              color: context.cardBg,
+              borderRadius: BorderRadius.circular(16),
+              border: Border.all(color: context.softBorder),
+            ),
+            child: Row(
+              children: [
+                IconButton(
+                  icon: const Icon(Icons.chevron_left_rounded),
+                  onPressed: () => _shiftMonth(-1),
+                ),
+                Expanded(
+                  child: Text(
+                    AzDates.monthYear(_year, _month),
+                    textAlign: TextAlign.center,
+                    style: TextStyle(
+                      fontSize: 17,
+                      fontWeight: FontWeight.w800,
+                      color: context.primaryText,
+                    ),
+                  ),
+                ),
+                IconButton(
+                  icon: const Icon(Icons.chevron_right_rounded),
+                  onPressed: () => _shiftMonth(1),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 12),
+
+          if (conflicts.isNotEmpty)
+            Container(
+              margin: const EdgeInsets.only(bottom: 12),
+              padding: const EdgeInsets.all(12),
+              decoration: BoxDecoration(
+                color: AppColors.redSoft,
+                borderRadius: BorderRadius.circular(14),
+                border: Border.all(color: AppColors.red.withValues(alpha: 0.4)),
+              ),
+              child: Row(
+                children: [
+                  const Icon(Icons.warning_amber_rounded, color: AppColors.red),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Text(
+                      '${conflicts.length} gündə növbə toqquşması var! Qırmızı dairəli günə toxunaraq ətraflı baxın.',
+                      style: const TextStyle(
+                        color: AppColors.red,
+                        fontSize: 12.5,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+
+          // Unified Calendar Grid
+          Container(
+            padding: const EdgeInsets.all(14),
+            decoration: BoxDecoration(
+              color: context.cardBg,
+              borderRadius: BorderRadius.circular(20),
+              border: Border.all(color: context.softBorder),
+            ),
+            child: Column(
+              children: [
+                Row(
+                  children: AzDates.weekdaysShort
+                      .map(
+                        (d) => Expanded(
+                          child: Center(
+                            child: Text(
+                              d,
+                              style: TextStyle(
+                                fontSize: 12,
+                                fontWeight: FontWeight.w700,
+                                color: context.mutedText,
+                              ),
+                            ),
+                          ),
+                        ),
+                      )
+                      .toList(),
+                ),
+                const SizedBox(height: 10),
+                GridView.builder(
+                  shrinkWrap: true,
+                  physics: const NeverScrollableScrollPhysics(),
+                  gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+                    crossAxisCount: 7,
+                    mainAxisSpacing: 6,
+                    crossAxisSpacing: 6,
+                    childAspectRatio: 1,
+                  ),
+                  itemCount: (firstWeekday - 1) + daysCount,
+                  itemBuilder: (_, idx) {
+                    if (idx < firstWeekday - 1) return const SizedBox.shrink();
+                    final day = idx - (firstWeekday - 1) + 1;
+                    final dayShifts = byDay[day] ?? [];
+                    final isConflict = conflicts.containsKey(day);
+                    final isSelected = _selectedDay == day;
+                    final hasShift = dayShifts.isNotEmpty;
+                    final isNight = dayShifts
+                        .any((s) => s.shiftKind == ShiftKind.night);
+
+                    return InkWell(
+                      borderRadius: BorderRadius.circular(24),
+                      onTap: () {
+                        setState(() => _selectedDay = day);
+                        _showDaySheet(context, day, dayShifts, isConflict);
+                      },
+                      child: Container(
+                        decoration: BoxDecoration(
+                          shape: BoxShape.circle,
+                          color: isConflict
+                              ? AppColors.redSoft
+                              : isSelected
+                                  ? AppColors.primaryBlue
+                                  : hasShift
+                                      ? (isNight
+                                          ? AppColors.purpleSoft
+                                          : const Color(0xFFDCEAFE))
+                                      : Colors.transparent,
+                          // STRICT REQUIREMENT: Red circle for conflicting shift days!
+                          border: isConflict
+                              ? Border.all(color: AppColors.red, width: 2.4)
+                              : null,
+                        ),
+                        child: Column(
+                          mainAxisAlignment: MainAxisAlignment.center,
+                          children: [
+                            Text(
+                              '$day',
+                              style: TextStyle(
+                                fontSize: 13.5,
+                                fontWeight: (hasShift || isConflict)
+                                    ? FontWeight.w800
+                                    : FontWeight.w500,
+                                color: isConflict
+                                    ? AppColors.red
+                                    : isSelected
+                                        ? Colors.white
+                                        : context.primaryText,
+                              ),
+                            ),
+                            if (hasShift)
+                              Container(
+                                margin: const EdgeInsets.only(top: 2),
+                                width: 5,
+                                height: 5,
+                                decoration: BoxDecoration(
+                                  shape: BoxShape.circle,
+                                  color: isConflict
+                                      ? AppColors.red
+                                      : isNight
+                                          ? AppColors.purple
+                                          : AppColors.primaryBlue,
+                                ),
+                              ),
+                          ],
+                        ),
+                      ),
+                    );
+                  },
+                ),
+                const SizedBox(height: 12),
+                Wrap(
+                  spacing: 14,
+                  runSpacing: 6,
+                  children: const [
+                    _LegendDot(color: AppColors.primaryBlue, label: 'Gündüz'),
+                    _LegendDot(color: AppColors.purple, label: 'Gecə'),
+                    _LegendDot(
+                        color: AppColors.red,
+                        label: 'Toqquşma (qırmızı dairə)'),
+                  ],
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 18),
+
+          // Summary & Shift list
+          Row(
+            children: [
+              Expanded(
+                child: Text(
+                  'Təsdiqlənmiş növbələr (${shifts.length})',
+                  style: TextStyle(
+                    fontSize: 16,
+                    fontWeight: FontWeight.w700,
+                    color: context.primaryText,
+                  ),
+                ),
+              ),
+              Text(
+                '${shifts.where((s) => s.isWeekend).length} h.s. • ${shifts.where((s) => s.isSpecialDay).length} xüs.',
+                style: TextStyle(
+                  fontSize: 12,
+                  color: context.mutedText,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          if (shifts.isEmpty)
+            Container(
+              padding: const EdgeInsets.all(20),
+              decoration: BoxDecoration(
+                color: context.cardBg,
+                borderRadius: BorderRadius.circular(16),
+                border: Border.all(color: context.softBorder),
+              ),
+              child: Text(
+                'Bu ay üçün təsdiqlənmiş növbə yoxdur.',
+                textAlign: TextAlign.center,
+                style: TextStyle(color: context.mutedText),
+              ),
+            )
+          else
+            ...shifts.map((s) {
+              final room = state.roomById(s.roomId);
+              final isConflict = conflicts.containsKey(s.day);
+              return Container(
+                margin: const EdgeInsets.only(bottom: 8),
+                padding: const EdgeInsets.all(13),
+                decoration: BoxDecoration(
+                  color: context.cardBg,
+                  borderRadius: BorderRadius.circular(14),
+                  border: Border.all(
+                    color: isConflict ? AppColors.red : context.softBorder,
+                    width: isConflict ? 1.5 : 1,
+                  ),
+                ),
+                child: Row(
+                  children: [
+                    RoomIconTile(iconKey: room?.iconKey ?? 'medical', size: 42),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            '${AzDates.dayMonth(s.month, s.day)} • ${room?.name ?? 'Otaq'}',
+                            style: TextStyle(
+                              fontWeight: FontWeight.w700,
+                              fontSize: 14,
+                              color: context.primaryText,
+                            ),
+                          ),
+                          Text(
+                            '${s.startTime} - ${s.endTime} • ${s.shiftKind.label}',
+                            style: TextStyle(
+                              fontSize: 12.5,
+                              color: context.mutedText,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    if (isConflict)
+                      const Icon(Icons.error_rounded, color: AppColors.red),
+                  ],
+                ),
+              );
+            }),
+        ],
+      ),
+    );
+  }
+}
+
+class _LegendDot extends StatelessWidget {
+  final Color color;
+  final String label;
+  const _LegendDot({required this.color, required this.label});
+
+  @override
+  Widget build(BuildContext context) {
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Container(
+          width: 10,
+          height: 10,
+          decoration: BoxDecoration(color: color, shape: BoxShape.circle),
+        ),
+        const SizedBox(width: 5),
+        Text(
+          label,
+          style: TextStyle(fontSize: 11.5, color: context.mutedText),
+        ),
+      ],
+    );
+  }
+}
