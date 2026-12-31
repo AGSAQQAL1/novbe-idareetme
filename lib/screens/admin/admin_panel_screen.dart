@@ -3,6 +3,7 @@ import 'package:provider/provider.dart';
 import 'package:uuid/uuid.dart';
 import '../../core/theme.dart';
 import '../../models/models.dart';
+import '../../services/image_helper.dart';
 import '../../state/app_state.dart';
 import '../../widgets/common_widgets.dart';
 import '../rooms/room_detail_screen.dart';
@@ -175,65 +176,96 @@ class _AdminPanelScreenState extends State<AdminPanelScreen>
     ];
     var iconKey = iconOptions.first;
     var colorIdx = 0;
+    String? pickedBase64;
 
     showDialog(
       context: context,
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setDlg) => AlertDialog(
           title: const Text('Yeni Tibbi Avatar əlavə et'),
-          content: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              TextField(
-                controller: labelCtrl,
-                decoration: const InputDecoration(labelText: 'Avatar adı'),
-              ),
-              const SizedBox(height: 12),
-              Wrap(
-                spacing: 8,
-                runSpacing: 8,
-                children: iconOptions.map((k) {
-                  final active = k == iconKey;
-                  return InkWell(
-                    onTap: () => setDlg(() => iconKey = k),
-                    child: Container(
-                      padding: const EdgeInsets.all(8),
-                      decoration: BoxDecoration(
-                        borderRadius: BorderRadius.circular(10),
-                        color: active
-                            ? AppColors.teal.withValues(alpha: 0.2)
-                            : Colors.transparent,
-                        border: Border.all(
-                          color: active ? AppColors.teal : Colors.grey.shade300,
+          content: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                TextField(
+                  controller: labelCtrl,
+                  decoration: const InputDecoration(labelText: 'Avatar adı'),
+                ),
+                const SizedBox(height: 12),
+                SizedBox(
+                  width: double.infinity,
+                  child: OutlinedButton.icon(
+                    onPressed: () async {
+                      final b64 = await ImageHelper.pickCompressedBase64();
+                      if (b64 != null) {
+                        setDlg(() => pickedBase64 = b64);
+                      }
+                    },
+                    icon: const Icon(Icons.photo_library_outlined, size: 18),
+                    label: Text(
+                      pickedBase64 == null
+                          ? 'Qalereyadan şəkil yüklə'
+                          : 'Şəkil seçildi (dəyişdir)',
+                    ),
+                  ),
+                ),
+                if (pickedBase64 != null) ...[
+                  const SizedBox(height: 10),
+                  AvatarBadge(
+                    initials: '',
+                    size: 64,
+                    imageBase64: pickedBase64,
+                  ),
+                ] else ...[
+                  const SizedBox(height: 12),
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 8,
+                    children: iconOptions.map((k) {
+                      final active = k == iconKey;
+                      return InkWell(
+                        onTap: () => setDlg(() => iconKey = k),
+                        child: Container(
+                          padding: const EdgeInsets.all(8),
+                          decoration: BoxDecoration(
+                            borderRadius: BorderRadius.circular(10),
+                            color: active
+                                ? AppColors.teal.withValues(alpha: 0.2)
+                                : Colors.transparent,
+                            border: Border.all(
+                              color:
+                                  active ? AppColors.teal : Colors.grey.shade300,
+                            ),
+                          ),
+                          child: Icon(medicalIconData(k), size: 22),
                         ),
-                      ),
-                      child: Icon(medicalIconData(k), size: 22),
-                    ),
-                  );
-                }).toList(),
-              ),
-              const SizedBox(height: 12),
-              Row(
-                mainAxisAlignment: MainAxisAlignment.spaceEvenly,
-                children: List.generate(colorOptions.length, (i) {
-                  final active = i == colorIdx;
-                  return InkWell(
-                    onTap: () => setDlg(() => colorIdx = i),
-                    child: Container(
-                      width: 28,
-                      height: 28,
-                      decoration: BoxDecoration(
-                        color: Color(colorOptions[i][0]),
-                        shape: BoxShape.circle,
-                        border: active
-                            ? Border.all(color: Colors.black, width: 2.5)
-                            : null,
-                      ),
-                    ),
-                  );
-                }),
-              ),
-            ],
+                      );
+                    }).toList(),
+                  ),
+                  const SizedBox(height: 12),
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+                    children: List.generate(colorOptions.length, (i) {
+                      final active = i == colorIdx;
+                      return InkWell(
+                        onTap: () => setDlg(() => colorIdx = i),
+                        child: Container(
+                          width: 28,
+                          height: 28,
+                          decoration: BoxDecoration(
+                            color: Color(colorOptions[i][0]),
+                            shape: BoxShape.circle,
+                            border: active
+                                ? Border.all(color: Colors.black, width: 2.5)
+                                : null,
+                          ),
+                        ),
+                      );
+                    }),
+                  ),
+                ],
+              ],
+            ),
           ),
           actions: [
             TextButton(
@@ -250,6 +282,7 @@ class _AdminPanelScreenState extends State<AdminPanelScreen>
                     iconKey: iconKey,
                     colorValue: colorOptions[colorIdx][0],
                     bgValue: colorOptions[colorIdx][1],
+                    imageBase64: pickedBase64,
                   ),
                 );
                 Navigator.pop(ctx);
@@ -339,6 +372,8 @@ class _AdminPanelScreenState extends State<AdminPanelScreen>
                 iconKey: r.iconKey,
                 size: 40,
                 avatar: state.avatarById(r.avatarId),
+                imageBase64: r.roomImageBase64,
+                borderColorValue: r.colorValue,
               ),
               title: Text(r.name,
                   style: const TextStyle(fontWeight: FontWeight.w700)),
@@ -384,6 +419,7 @@ class _AdminPanelScreenState extends State<AdminPanelScreen>
                 initials: u.initials,
                 size: 42,
                 avatar: state.avatarById(u.avatarId),
+                imageBase64: u.profileImageBase64,
                 isOnline: u.isOnline,
               ),
               const SizedBox(width: 10),

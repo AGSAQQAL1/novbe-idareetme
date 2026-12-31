@@ -91,34 +91,59 @@ class _MyShiftsScreenState extends State<MyShiftsScreen> {
             else
               ...shifts.map((s) {
                 final room = state.roomById(s.roomId);
+                final roomColor = room != null
+                    ? Color(room.colorValue)
+                    : AppColors.primaryBlue;
                 return Container(
                   margin: const EdgeInsets.only(bottom: 10),
                   padding: const EdgeInsets.all(12),
                   decoration: BoxDecoration(
                     color: isConflict
                         ? AppColors.redSoft.withValues(alpha: 0.55)
-                        : context.tintBlueBg.withValues(alpha: 0.4),
+                        : roomColor.withValues(alpha: 0.1),
                     borderRadius: BorderRadius.circular(14),
                     border: Border.all(
                       color: isConflict
                           ? AppColors.red.withValues(alpha: 0.5)
-                          : context.softBorder,
+                          : roomColor.withValues(alpha: 0.4),
                     ),
                   ),
                   child: Row(
                     children: [
-                      RoomIconTile(iconKey: room?.iconKey ?? 'medical', size: 42),
+                      RoomIconTile(
+                        iconKey: room?.iconKey ?? 'medical',
+                        size: 42,
+                        imageBase64: room?.roomImageBase64,
+                        avatar: state.avatarById(room?.avatarId),
+                        borderColorValue: room?.colorValue,
+                      ),
                       const SizedBox(width: 12),
                       Expanded(
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
-                            Text(
-                              room?.name ?? 'Otaq',
-                              style: const TextStyle(
-                                fontWeight: FontWeight.w700,
-                                fontSize: 14.5,
-                              ),
+                            Row(
+                              children: [
+                                Container(
+                                  width: 8,
+                                  height: 8,
+                                  margin: const EdgeInsets.only(right: 6),
+                                  decoration: BoxDecoration(
+                                    color: roomColor,
+                                    shape: BoxShape.circle,
+                                  ),
+                                ),
+                                Expanded(
+                                  child: Text(
+                                    room?.name ?? 'Otaq',
+                                    style: TextStyle(
+                                      fontWeight: FontWeight.w700,
+                                      fontSize: 14.5,
+                                      color: roomColor,
+                                    ),
+                                  ),
+                                ),
+                              ],
                             ),
                             Text(
                               '${s.shiftKind.label} • ${s.startTime} - ${s.endTime}',
@@ -178,6 +203,7 @@ class _MyShiftsScreenState extends State<MyShiftsScreen> {
   @override
   Widget build(BuildContext context) {
     final state = context.watch<AppState>();
+    final joinedRooms = state.myRooms();
     final shifts = state.myShiftsForMonth(_year, _month);
     final conflicts = state.conflictsForMonth(_year, _month);
     final daysCount = AzDates.daysInMonth(_year, _month);
@@ -263,6 +289,7 @@ class _MyShiftsScreenState extends State<MyShiftsScreen> {
               border: Border.all(color: context.softBorder),
             ),
             child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Row(
                   children: AzDates.weekdaysShort
@@ -300,8 +327,12 @@ class _MyShiftsScreenState extends State<MyShiftsScreen> {
                     final isConflict = conflicts.containsKey(day);
                     final isSelected = _selectedDay == day;
                     final hasShift = dayShifts.isNotEmpty;
-                    final isNight = dayShifts
-                        .any((s) => s.shiftKind == ShiftKind.night);
+                    final primaryRoom = hasShift
+                        ? state.roomById(dayShifts.first.roomId)
+                        : null;
+                    final primaryColor = primaryRoom != null
+                        ? Color(primaryRoom.colorValue)
+                        : AppColors.primaryBlue;
 
                     return InkWell(
                       borderRadius: BorderRadius.circular(24),
@@ -315,16 +346,19 @@ class _MyShiftsScreenState extends State<MyShiftsScreen> {
                           color: isConflict
                               ? AppColors.redSoft
                               : isSelected
-                                  ? AppColors.primaryBlue
+                                  ? primaryColor
                                   : hasShift
-                                      ? (isNight
-                                          ? AppColors.purpleSoft
-                                          : const Color(0xFFDCEAFE))
+                                      ? primaryColor.withValues(alpha: 0.16)
                                       : Colors.transparent,
                           // STRICT REQUIREMENT: Red circle for conflicting shift days!
                           border: isConflict
                               ? Border.all(color: AppColors.red, width: 2.4)
-                              : null,
+                              : (hasShift && !isSelected
+                                  ? Border.all(
+                                      color: primaryColor.withValues(alpha: 0.5),
+                                      width: 1.2,
+                                    )
+                                  : null),
                         ),
                         child: Column(
                           mainAxisAlignment: MainAxisAlignment.center,
@@ -340,21 +374,36 @@ class _MyShiftsScreenState extends State<MyShiftsScreen> {
                                     ? AppColors.red
                                     : isSelected
                                         ? Colors.white
-                                        : context.primaryText,
+                                        : hasShift
+                                            ? primaryColor
+                                            : context.primaryText,
                               ),
                             ),
                             if (hasShift)
-                              Container(
-                                margin: const EdgeInsets.only(top: 2),
-                                width: 5,
-                                height: 5,
-                                decoration: BoxDecoration(
-                                  shape: BoxShape.circle,
-                                  color: isConflict
-                                      ? AppColors.red
-                                      : isNight
-                                          ? AppColors.purple
-                                          : AppColors.primaryBlue,
+                              Padding(
+                                padding: const EdgeInsets.only(top: 2),
+                                child: Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: dayShifts.take(3).map((ds) {
+                                    final r = state.roomById(ds.roomId);
+                                    final dotColor = isSelected
+                                        ? Colors.white
+                                        : (r != null
+                                            ? Color(r.colorValue)
+                                            : AppColors.primaryBlue);
+                                    return Container(
+                                      margin: const EdgeInsets.symmetric(
+                                          horizontal: 1),
+                                      width: 5,
+                                      height: 5,
+                                      decoration: BoxDecoration(
+                                        shape: BoxShape.circle,
+                                        color: isConflict
+                                            ? AppColors.red
+                                            : dotColor,
+                                      ),
+                                    );
+                                  }).toList(),
                                 ),
                               ),
                           ],
@@ -363,16 +412,30 @@ class _MyShiftsScreenState extends State<MyShiftsScreen> {
                     );
                   },
                 ),
-                const SizedBox(height: 12),
+                const SizedBox(height: 14),
+                Text(
+                  'Otaq rəngləri',
+                  style: TextStyle(
+                    fontSize: 11.5,
+                    fontWeight: FontWeight.w700,
+                    color: context.mutedText,
+                  ),
+                ),
+                const SizedBox(height: 6),
                 Wrap(
-                  spacing: 14,
+                  spacing: 12,
                   runSpacing: 6,
-                  children: const [
-                    _LegendDot(color: AppColors.primaryBlue, label: 'Gündüz'),
-                    _LegendDot(color: AppColors.purple, label: 'Gecə'),
-                    _LegendDot(
-                        color: AppColors.red,
-                        label: 'Toqquşma (qırmızı dairə)'),
+                  children: [
+                    ...joinedRooms.map(
+                      (r) => _LegendDot(
+                        color: Color(r.colorValue),
+                        label: r.name,
+                      ),
+                    ),
+                    const _LegendDot(
+                      color: AppColors.red,
+                      label: 'Toqquşma (qırmızı dairə)',
+                    ),
                   ],
                 ),
               ],
@@ -421,6 +484,9 @@ class _MyShiftsScreenState extends State<MyShiftsScreen> {
           else
             ...shifts.map((s) {
               final room = state.roomById(s.roomId);
+              final roomColor = room != null
+                  ? Color(room.colorValue)
+                  : AppColors.primaryBlue;
               final isConflict = conflicts.containsKey(s.day);
               return Container(
                 margin: const EdgeInsets.only(bottom: 8),
@@ -429,14 +495,31 @@ class _MyShiftsScreenState extends State<MyShiftsScreen> {
                   color: context.cardBg,
                   borderRadius: BorderRadius.circular(14),
                   border: Border.all(
-                    color: isConflict ? AppColors.red : context.softBorder,
-                    width: isConflict ? 1.5 : 1,
+                    color: isConflict
+                        ? AppColors.red
+                        : roomColor.withValues(alpha: 0.45),
+                    width: isConflict ? 1.6 : 1.2,
                   ),
                 ),
                 child: Row(
                   children: [
-                    RoomIconTile(iconKey: room?.iconKey ?? 'medical', size: 42),
-                    const SizedBox(width: 12),
+                    Container(
+                      width: 5,
+                      height: 40,
+                      margin: const EdgeInsets.only(right: 10),
+                      decoration: BoxDecoration(
+                        color: isConflict ? AppColors.red : roomColor,
+                        borderRadius: BorderRadius.circular(4),
+                      ),
+                    ),
+                    RoomIconTile(
+                      iconKey: room?.iconKey ?? 'medical',
+                      size: 40,
+                      imageBase64: room?.roomImageBase64,
+                      avatar: state.avatarById(room?.avatarId),
+                      borderColorValue: room?.colorValue,
+                    ),
+                    const SizedBox(width: 10),
                     Expanded(
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
@@ -446,7 +529,7 @@ class _MyShiftsScreenState extends State<MyShiftsScreen> {
                             style: TextStyle(
                               fontWeight: FontWeight.w700,
                               fontSize: 14,
-                              color: context.primaryText,
+                              color: isConflict ? AppColors.red : roomColor,
                             ),
                           ),
                           Text(

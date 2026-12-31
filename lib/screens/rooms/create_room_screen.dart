@@ -38,6 +38,8 @@ class _CreateRoomScreenState extends State<CreateRoomScreen> {
   bool _postToAnnouncements = true;
   String _iconKey = 'medical';
   String? _selectedAvatarId = 'av_hospital';
+  String? _roomImageBase64;
+  int _selectedColorValue = kRoomColorPalette.first;
   String? _error;
 
   @override
@@ -53,15 +55,21 @@ class _CreateRoomScreenState extends State<CreateRoomScreen> {
   }
 
   Future<void> _pickAvatar() async {
-    final picked = await showMedicalAvatarPicker(
+    final picked = await showMedicalAvatarOrGalleryPicker(
       context,
-      selectedAvatarId: _selectedAvatarId,
+      selectedAvatarId: _roomImageBase64 == null ? _selectedAvatarId : null,
       forProfile: false,
     );
-    if (picked != null) {
+    if (picked == null) return;
+    if (picked.hasGalleryImage) {
       setState(() {
-        _selectedAvatarId = picked.id;
-        _iconKey = picked.iconKey;
+        _roomImageBase64 = picked.galleryImageBase64;
+      });
+    } else if (picked.avatar != null) {
+      setState(() {
+        _roomImageBase64 = null;
+        _selectedAvatarId = picked.avatar!.id;
+        _iconKey = picked.avatar!.iconKey;
       });
     }
   }
@@ -105,6 +113,8 @@ class _CreateRoomScreenState extends State<CreateRoomScreen> {
           postToAnnouncements: _postToAnnouncements,
           iconKey: _iconKey,
           avatarId: _selectedAvatarId,
+          roomImageBase64: _roomImageBase64,
+          colorValue: _selectedColorValue,
         );
 
     if (room != null && mounted) {
@@ -140,7 +150,13 @@ class _CreateRoomScreenState extends State<CreateRoomScreen> {
             onTap: _pickAvatar,
             child: Padding(
               padding: const EdgeInsets.only(right: 14),
-              child: RoomIconTile(iconKey: _iconKey, size: 38, avatar: av),
+              child: RoomIconTile(
+                iconKey: _iconKey,
+                size: 38,
+                avatar: av,
+                imageBase64: _roomImageBase64,
+                borderColorValue: _selectedColorValue,
+              ),
             ),
           ),
         ],
@@ -262,6 +278,33 @@ class _CreateRoomScreenState extends State<CreateRoomScreen> {
               maxLines: 2,
               decoration: const InputDecoration(
                   hintText: 'Otaq haqqında əlavə məlumat...'),
+            ),
+            const SizedBox(height: 14),
+            _label('Təqvim rəngi (Növbələrim)'),
+            Wrap(
+              spacing: 10,
+              runSpacing: 8,
+              children: kRoomColorPalette.map((cv) {
+                final active = cv == _selectedColorValue;
+                return GestureDetector(
+                  onTap: () => setState(() => _selectedColorValue = cv),
+                  child: Container(
+                    width: 30,
+                    height: 30,
+                    decoration: BoxDecoration(
+                      color: Color(cv),
+                      shape: BoxShape.circle,
+                      border: active
+                          ? Border.all(color: context.primaryText, width: 2.8)
+                          : Border.all(color: Colors.white, width: 1.5),
+                    ),
+                    child: active
+                        ? const Icon(Icons.check_rounded,
+                            size: 16, color: Colors.white)
+                        : null,
+                  ),
+                );
+              }).toList(),
             ),
             const SizedBox(height: 16),
             _label('Məxfilik tənzimləmələri'),

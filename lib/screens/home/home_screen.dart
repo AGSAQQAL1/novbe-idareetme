@@ -93,43 +93,63 @@ class HomeScreen extends StatelessWidget {
                       ],
                     ),
                   ),
-                  // Private Messages shortcut with unread badge
+                  // Private Messages shortcut with numeric unread badge
                   InkWell(
                     borderRadius: BorderRadius.circular(24),
                     onTap: () => Navigator.of(context).push(
                       MaterialPageRoute(builder: (_) => const MessagesScreen()),
                     ),
-                    child: Container(
-                      width: 38,
-                      height: 38,
-                      decoration: BoxDecoration(
-                        color: context.cardBg,
-                        shape: BoxShape.circle,
-                        border: Border.all(color: context.softBorder),
-                      ),
-                      child: Stack(
-                        alignment: Alignment.center,
-                        children: [
-                          Icon(
+                    child: Stack(
+                      clipBehavior: Clip.none,
+                      children: [
+                        Container(
+                          width: 38,
+                          height: 38,
+                          decoration: BoxDecoration(
+                            color: context.cardBg,
+                            shape: BoxShape.circle,
+                            border: Border.all(color: context.softBorder),
+                          ),
+                          child: Icon(
                             Icons.chat_bubble_outline_rounded,
                             color: context.primaryText,
                             size: 19,
                           ),
-                          if (unreadMsgs > 0)
-                            Positioned(
-                              right: 7,
-                              top: 7,
-                              child: Container(
-                                width: 8,
-                                height: 8,
-                                decoration: const BoxDecoration(
-                                  color: AppColors.primaryBlue,
-                                  shape: BoxShape.circle,
+                        ),
+                        if (unreadMsgs > 0)
+                          Positioned(
+                            right: -4,
+                            top: -4,
+                            child: Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 5,
+                                vertical: 1.5,
+                              ),
+                              constraints: const BoxConstraints(
+                                minWidth: 18,
+                                minHeight: 18,
+                              ),
+                              decoration: BoxDecoration(
+                                color: AppColors.primaryBlue,
+                                borderRadius: BorderRadius.circular(10),
+                                border: Border.all(
+                                  color: context.pageBg,
+                                  width: 1.5,
+                                ),
+                              ),
+                              alignment: Alignment.center,
+                              child: Text(
+                                unreadMsgs > 99 ? '99+' : '$unreadMsgs',
+                                style: const TextStyle(
+                                  color: Colors.white,
+                                  fontSize: 10,
+                                  fontWeight: FontWeight.w800,
+                                  height: 1.1,
                                 ),
                               ),
                             ),
-                        ],
-                      ),
+                          ),
+                      ],
                     ),
                   ),
                   const SizedBox(width: 7),
@@ -140,6 +160,7 @@ class HomeScreen extends StatelessWidget {
                       initials: user.initials,
                       size: 38,
                       avatar: state.avatarById(user.avatarId),
+                      imageBase64: user.profileImageBase64,
                       bgColor: AppColors.navyDark,
                     ),
                   ),
@@ -546,8 +567,13 @@ class HomeScreen extends StatelessWidget {
                           ),
                           child: Column(
                             children: allUpcoming.take(3).map((s) {
-                              final roomName =
-                                  state.roomById(s.roomId)?.name ?? 'Növbə';
+                              final room = state.roomById(s.roomId);
+                              final roomName = room?.name ?? 'Növbə';
+                              final roomColor = room != null
+                                  ? Color(room.colorValue)
+                                  : (s.shiftKind == ShiftKind.night
+                                      ? AppColors.purple
+                                      : AppColors.navy);
                               return Padding(
                                 padding: const EdgeInsets.symmetric(
                                   horizontal: 14,
@@ -555,8 +581,17 @@ class HomeScreen extends StatelessWidget {
                                 ),
                                 child: Row(
                                   children: [
+                                    Container(
+                                      width: 8,
+                                      height: 8,
+                                      margin: const EdgeInsets.only(right: 8),
+                                      decoration: BoxDecoration(
+                                        color: roomColor,
+                                        shape: BoxShape.circle,
+                                      ),
+                                    ),
                                     SizedBox(
-                                      width: 82,
+                                      width: 74,
                                       child: Text(
                                         AzDates.dayMonth(s.month, s.day),
                                         style: TextStyle(
@@ -584,10 +619,8 @@ class HomeScreen extends StatelessWidget {
                                         overflow: TextOverflow.ellipsis,
                                         style: TextStyle(
                                           fontSize: 12.5,
-                                          fontWeight: FontWeight.w600,
-                                          color: s.shiftKind == ShiftKind.night
-                                              ? AppColors.purple
-                                              : AppColors.navy,
+                                          fontWeight: FontWeight.w700,
+                                          color: roomColor,
                                         ),
                                       ),
                                     ),

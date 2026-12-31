@@ -4,6 +4,7 @@ import '../../core/az_dates.dart';
 import '../../core/theme.dart';
 import '../../state/app_state.dart';
 import '../../widgets/common_widgets.dart';
+import '../profile/user_profile_screen.dart';
 
 class ChatScreen extends StatefulWidget {
   final String otherUserId;
@@ -75,40 +76,53 @@ class _ChatScreenState extends State<ChatScreen> {
     return Scaffold(
       appBar: AppBar(
         titleSpacing: 0,
-        title: Row(
-          children: [
-            AvatarBadge(
-              initials: other.initials,
-              size: 36,
-              avatar: state.avatarById(other.avatarId),
-              isOnline: other.isOnline,
+        title: InkWell(
+          borderRadius: BorderRadius.circular(12),
+          onTap: () => Navigator.of(context).push(
+            MaterialPageRoute(
+              builder: (_) => UserProfileScreen(userId: other.id),
             ),
-            const SizedBox(width: 10),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    other.fullName,
-                    style: const TextStyle(fontSize: 16),
+          ),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(vertical: 4, horizontal: 2),
+            child: Row(
+              children: [
+                AvatarBadge(
+                  initials: other.initials,
+                  size: 36,
+                  avatar: state.avatarById(other.avatarId),
+                  imageBase64: other.profileImageBase64,
+                  isOnline: other.isOnline,
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        other.fullName,
+                        style: const TextStyle(fontSize: 16),
+                      ),
+                      Text(
+                        other.isOnline
+                            ? 'Onlayn'
+                            : (other.lastSeen != null
+                                ? 'Son görülmə: ${AzDates.relativeTime(other.lastSeen!)}'
+                                : other.specialty),
+                        style: TextStyle(
+                          fontSize: 11.5,
+                          color: other.isOnline
+                              ? AppColors.green
+                              : context.mutedText,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                    ],
                   ),
-                  Text(
-                    other.isOnline
-                        ? 'Onlayn'
-                        : (other.lastSeen != null
-                            ? 'Son görülmə: ${AzDates.relativeTime(other.lastSeen!)}'
-                            : other.specialty),
-                    style: TextStyle(
-                      fontSize: 11.5,
-                      color:
-                          other.isOnline ? AppColors.green : context.mutedText,
-                      fontWeight: FontWeight.w600,
-                    ),
-                  ),
-                ],
-              ),
+                ),
+              ],
             ),
-          ],
+          ),
         ),
         actions: [
           PopupMenuButton<String>(

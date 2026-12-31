@@ -292,6 +292,8 @@ class _RoomsScreenState extends State<RoomsScreen> {
                   iconKey: r.iconKey,
                   size: 56,
                   avatar: state.avatarById(r.avatarId),
+                  imageBase64: r.roomImageBase64,
+                  borderColorValue: r.colorValue,
                 ),
                 const SizedBox(width: 14),
                 Expanded(
@@ -396,6 +398,7 @@ class _RoomsScreenState extends State<RoomsScreen> {
               initials: u.initials,
               size: 46,
               avatar: state.avatarById(u.avatarId),
+              imageBase64: u.profileImageBase64,
               isOnline: u.isOnline,
             ),
             title: Row(

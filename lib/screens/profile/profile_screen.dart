@@ -322,13 +322,22 @@ class _ProfileScreenState extends State<ProfileScreen> {
           Center(
             child: GestureDetector(
               onTap: () async {
-                final picked = await showMedicalAvatarPicker(
+                final picked = await showMedicalAvatarOrGalleryPicker(
                   context,
-                  selectedAvatarId: user.avatarId,
+                  selectedAvatarId:
+                      user.profileImageBase64 == null ? user.avatarId : null,
                   forProfile: true,
                 );
-                if (picked != null) {
-                  state.updateProfile(avatarId: picked.id);
+                if (picked == null) return;
+                if (picked.hasGalleryImage) {
+                  state.updateProfile(
+                    profileImageBase64: picked.galleryImageBase64,
+                  );
+                } else if (picked.avatar != null) {
+                  state.updateProfile(
+                    avatarId: picked.avatar!.id,
+                    clearProfileImage: true,
+                  );
                 }
               },
               child: Stack(
@@ -337,6 +346,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
                     initials: user.initials,
                     size: 88,
                     avatar: state.avatarById(user.avatarId),
+                    imageBase64: user.profileImageBase64,
                   ),
                   Positioned(
                     right: 0,
@@ -496,6 +506,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
                       initials: fu.initials,
                       size: 36,
                       avatar: state.avatarById(fu.avatarId),
+                      imageBase64: fu.profileImageBase64,
                       isOnline: fu.isOnline,
                     ),
                     title: Text(fu.fullName,
@@ -554,7 +565,9 @@ class _ProfileScreenState extends State<ProfileScreen> {
                           decoration: BoxDecoration(
                             color: context.cardBg,
                             borderRadius: BorderRadius.circular(14),
-                            border: Border.all(color: context.softBorder),
+                            border: Border.all(
+                              color: Color(r.colorValue).withValues(alpha: 0.45),
+                            ),
                           ),
                           child: Column(
                             crossAxisAlignment: CrossAxisAlignment.start,
@@ -566,6 +579,8 @@ class _ProfileScreenState extends State<ProfileScreen> {
                                     iconKey: r.iconKey,
                                     size: 28,
                                     avatar: state.avatarById(r.avatarId),
+                                    imageBase64: r.roomImageBase64,
+                                    borderColorValue: r.colorValue,
                                   ),
                                   const SizedBox(width: 8),
                                   Expanded(

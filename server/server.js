@@ -357,7 +357,9 @@ app.get('/api/bootstrap', requireAuth, async (req, res) => {
     const myDMs = directMessages.filter(
       (m) => m.fromUserId === me.id || m.toUserId === me.id
     );
-    const myNotifs = notifications.filter((n) => n.recipientId === me.id);
+    const myNotifs = notifications.filter(
+      (n) => n.recipientId === me.id && n.type !== 'directMessage'
+    );
 
     res.json({
       serverTime: new Date().toISOString(),
@@ -400,7 +402,7 @@ function hasSubPerm(user, perm) {
 
 // ---------- Profile & Privacy ----------
 app.patch('/api/me', requireAuth, async (req, res) => {
-  const allowed = ['firstName', 'lastName', 'phone', 'specialty', 'facility', 'department', 'avatarId', 'messagePrivacy', 'blockedUserIds'];
+  const allowed = ['firstName', 'lastName', 'phone', 'specialty', 'facility', 'department', 'avatarId', 'profileImageBase64', 'messagePrivacy', 'blockedUserIds'];
   const patch = {};
   for (const k of allowed) {
     if (req.body[k] !== undefined) patch[k] = req.body[k];
@@ -433,6 +435,8 @@ app.post('/api/me/verify-email', requireAuth, async (req, res) => {
 });
 
 // ---------- Direct Messaging (Server-enforced 3-tier privacy & blocks) ----------
+// NOTE: Direct messages do NOT push into the bell notification panel;
+// they aggregate directly on the Home screen message icon badge.
 app.post('/api/messages', requireAuth, async (req, res) => {
   try {
     const { toUserId, body } = req.body || {};
@@ -473,13 +477,6 @@ app.post('/api/messages', requireAuth, async (req, res) => {
       createdAt: new Date().toISOString(),
     };
     await db.collection('directMessages').doc(msg.id).set(msg);
-    await pushNotif({
-      type: 'directMessage',
-      recipientId: target.id,
-      title: `Yeni mesaj: ${me.firstName} ${me.lastName}`,
-      body: text,
-      relatedId: me.id,
-    });
     broadcast({ type: 'sync', scope: 'messages', users: [me.id, target.id] });
     res.status(201).json({ message: msg });
   } catch (e) {
@@ -520,6 +517,8 @@ app.post('/api/rooms', requireAuth, async (req, res) => {
     postToAnnouncements: effectivePost,
     iconKey: r.iconKey || 'medical',
     avatarId: r.avatarId || null,
+    roomImageBase64: r.roomImageBase64 || null,
+    colorValue: typeof r.colorValue === 'number' ? r.colorValue : 0xFF2F80ED,
     ownerId: req.user.id,
     memberIds: [req.user.id],
     moderatorIds: [],
@@ -543,6 +542,22 @@ app.post('/api/rooms', requireAuth, async (req, res) => {
   }
   broadcast({ type: 'sync', scope: 'rooms' });
   res.status(201).json({ room: sanitizeRoom(room) });
+});
+
+app.post('/api/rooms/:id/leave', requireAuth, async (req, res) => {
+  const ref = db.collection('rooms').doc(req.params.id);
+  const snap = await ref.get();
+  if (!snap.exists) return res.status(404).json({ error: 'Otaq tapılmadı.' });
+  const room = snap.data();
+  if (room.ownerId === req.user.id) {
+    return res.status(400).json({ error: 'Otaq sahibi otaqdan çıxa bilməz. Otağı silə bilərsiniz.' });
+  }
+  await ref.update({
+    memberIds: (room.memberIds || []).filter((id) => id !== req.user.id),
+    moderatorIds: (room.moderatorIds || []).filter((id) => id !== req.user.id),
+  });
+  broadcast({ type: 'sync', scope: 'rooms' });
+  res.json({ ok: true });
 });
 
 app.post('/api/rooms/:id/join', requireAuth, async (req, res) => {
@@ -590,7 +605,7 @@ app.post('/api/sync/batch', requireAuth, async (req, res) => {
           return res.status(403).json({ error: 'İcazəniz yoxdur.' });
         }
         const patch = {};
-        for (const k of ['name', 'hospitalName', 'cityDistrict', 'category', 'rolePosition', 'note', 'shiftKind', 'avatarId', 'iconKey', 'roomType', 'memberIds', 'moderatorIds', 'blockedUserIds', 'postToAnnouncements']) {
+        for (const k of ['name', 'hospitalName', 'cityDistrict', 'category', 'rolePosition', 'note', 'shiftKind', 'avatarId', 'roomImageBase64', 'colorValue', 'iconKey', 'roomType', 'memberIds', 'moderatorIds', 'blockedUserIds', 'postToAnnouncements']) {
           if (payload[k] !== undefined) patch[k] = payload[k];
         }
         if (payload.newPassword && payload.newPassword.trim()) {
@@ -611,6 +626,25 @@ app.post('/api/sync/batch', requireAuth, async (req, res) => {
           return res.status(403).json({ error: 'İcazəniz yoxdur.' });
         }
         await db.collection('rooms').doc(roomId).delete();
+        break;
+      }
+      case 'accept_invite': {
+        const { inviteId } = payload;
+        const invRef = db.collection('invites').doc(String(inviteId));
+        const invSnap = await invRef.get();
+        if (!invSnap.exists) return res.status(404).json({ error: 'Dəvət tapılmadı.' });
+        const inv = invSnap.data();
+        if (inv.toUserId !== me.id) return res.status(403).json({ error: 'İcazəniz yoxdur.' });
+        await invRef.set({ status: 'accepted' }, { merge: true });
+        const rRef = db.collection('rooms').doc(inv.roomId);
+        const rSnap = await rRef.get();
+        if (rSnap.exists) {
+          const room = rSnap.data();
+          const members = new Set(room.memberIds || []);
+          members.add(me.id);
+          const blocked = (room.blockedUserIds || []).filter((id) => id !== me.id);
+          await rRef.update({ memberIds: Array.from(members), blockedUserIds: blocked });
+        }
         break;
       }
       case 'set_doc': {

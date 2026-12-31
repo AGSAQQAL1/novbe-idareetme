@@ -148,6 +148,7 @@ class MedicalAvatar {
   final int bgValue; // soft background ARGB
   final bool forRooms;
   final bool forProfiles;
+  final String? imageBase64; // optional custom gallery image uploaded by Admin
 
   const MedicalAvatar({
     required this.id,
@@ -157,6 +158,7 @@ class MedicalAvatar {
     required this.bgValue,
     this.forRooms = true,
     this.forProfiles = true,
+    this.imageBase64,
   });
 
   Map<String, dynamic> toJson() => {
@@ -167,6 +169,7 @@ class MedicalAvatar {
         'bgValue': bgValue,
         'forRooms': forRooms,
         'forProfiles': forProfiles,
+        'imageBase64': imageBase64,
       };
 
   factory MedicalAvatar.fromJson(Map<String, dynamic> j) => MedicalAvatar(
@@ -177,6 +180,7 @@ class MedicalAvatar {
         bgValue: j['bgValue'] as int? ?? 0xFFE3EEFD,
         forRooms: j['forRooms'] as bool? ?? true,
         forProfiles: j['forProfiles'] as bool? ?? true,
+        imageBase64: j['imageBase64'] as String?,
       );
 }
 
@@ -192,6 +196,7 @@ class AppUser {
   final String facility;
   final String department;
   final String? avatarId;
+  final String? profileImageBase64;
   final String passwordHash;
   final bool isBlocked;
   final bool isAdmin; // Head Admin (strictly rufetmensimli196@gmail.com)
@@ -215,6 +220,7 @@ class AppUser {
     required this.facility,
     this.department = '',
     this.avatarId,
+    this.profileImageBase64,
     required this.passwordHash,
     this.isBlocked = false,
     this.isAdmin = false,
@@ -250,6 +256,8 @@ class AppUser {
     String? department,
     String? avatarId,
     bool clearAvatar = false,
+    String? profileImageBase64,
+    bool clearProfileImage = false,
     String? passwordHash,
     bool? isBlocked,
     bool? isAdmin,
@@ -272,6 +280,9 @@ class AppUser {
       facility: facility ?? this.facility,
       department: department ?? this.department,
       avatarId: clearAvatar ? null : (avatarId ?? this.avatarId),
+      profileImageBase64: clearProfileImage
+          ? null
+          : (profileImageBase64 ?? this.profileImageBase64),
       passwordHash: passwordHash ?? this.passwordHash,
       isBlocked: isBlocked ?? this.isBlocked,
       isAdmin: isAdmin ?? this.isAdmin,
@@ -297,6 +308,7 @@ class AppUser {
         'facility': facility,
         'department': department,
         'avatarId': avatarId,
+        'profileImageBase64': profileImageBase64,
         'passwordHash': passwordHash,
         'isBlocked': isBlocked,
         'isAdmin': isAdmin,
@@ -321,6 +333,7 @@ class AppUser {
         facility: j['facility'] as String? ?? '',
         department: j['department'] as String? ?? '',
         avatarId: j['avatarId'] as String?,
+        profileImageBase64: j['profileImageBase64'] as String?,
         passwordHash: j['passwordHash'] as String? ?? '',
         isBlocked: j['isBlocked'] as bool? ?? false,
         isAdmin: j['isAdmin'] as bool? ?? false,
@@ -354,6 +367,8 @@ class Room {
   final bool postToAnnouncements;
   final String iconKey;
   final String? avatarId;
+  final String? roomImageBase64;
+  final int colorValue;
   final String ownerId;
   final List<String> memberIds;
   final List<String> moderatorIds;
@@ -374,6 +389,8 @@ class Room {
     this.postToAnnouncements = true,
     this.iconKey = 'medical',
     this.avatarId,
+    this.roomImageBase64,
+    this.colorValue = 0xFF2F80ED,
     required this.ownerId,
     required this.memberIds,
     this.moderatorIds = const [],
@@ -398,6 +415,9 @@ class Room {
     bool? postToAnnouncements,
     String? iconKey,
     String? avatarId,
+    String? roomImageBase64,
+    bool clearRoomImage = false,
+    int? colorValue,
     List<String>? memberIds,
     List<String>? moderatorIds,
     List<String>? blockedUserIds,
@@ -416,6 +436,9 @@ class Room {
       postToAnnouncements: postToAnnouncements ?? this.postToAnnouncements,
       iconKey: iconKey ?? this.iconKey,
       avatarId: avatarId ?? this.avatarId,
+      roomImageBase64:
+          clearRoomImage ? null : (roomImageBase64 ?? this.roomImageBase64),
+      colorValue: colorValue ?? this.colorValue,
       ownerId: ownerId,
       memberIds: memberIds ?? this.memberIds,
       moderatorIds: moderatorIds ?? this.moderatorIds,
@@ -438,6 +461,8 @@ class Room {
         'postToAnnouncements': postToAnnouncements,
         'iconKey': iconKey,
         'avatarId': avatarId,
+        'roomImageBase64': roomImageBase64,
+        'colorValue': colorValue,
         'ownerId': ownerId,
         'memberIds': memberIds,
         'moderatorIds': moderatorIds,
@@ -459,6 +484,8 @@ class Room {
         postToAnnouncements: j['postToAnnouncements'] as bool? ?? true,
         iconKey: j['iconKey'] as String? ?? 'medical',
         avatarId: j['avatarId'] as String?,
+        roomImageBase64: j['roomImageBase64'] as String?,
+        colorValue: j['colorValue'] as int? ?? 0xFF2F80ED,
         ownerId: j['ownerId'] as String,
         memberIds: List<String>.from(j['memberIds'] as List? ?? []),
         moderatorIds: List<String>.from(j['moderatorIds'] as List? ?? []),
@@ -506,6 +533,11 @@ class Announcement {
   final String body;
   final bool isPinned;
   final bool isMonthlySchedule;
+  final bool isStaffSearch;
+  final String? staffRole;
+  final ShiftKind? staffShiftKind;
+  final bool staffNeededGenerally;
+  final List<int> staffDays;
   final int? targetYear;
   final int? targetMonth;
   final DateTime createdAt;
@@ -520,6 +552,11 @@ class Announcement {
     required this.body,
     this.isPinned = false,
     this.isMonthlySchedule = false,
+    this.isStaffSearch = false,
+    this.staffRole,
+    this.staffShiftKind,
+    this.staffNeededGenerally = false,
+    this.staffDays = const [],
     this.targetYear,
     this.targetMonth,
     required this.createdAt,
@@ -542,6 +579,11 @@ class Announcement {
         body: body ?? this.body,
         isPinned: isPinned ?? this.isPinned,
         isMonthlySchedule: isMonthlySchedule,
+        isStaffSearch: isStaffSearch,
+        staffRole: staffRole,
+        staffShiftKind: staffShiftKind,
+        staffNeededGenerally: staffNeededGenerally,
+        staffDays: staffDays,
         targetYear: targetYear,
         targetMonth: targetMonth,
         createdAt: createdAt,
@@ -557,6 +599,11 @@ class Announcement {
         'body': body,
         'isPinned': isPinned,
         'isMonthlySchedule': isMonthlySchedule,
+        'isStaffSearch': isStaffSearch,
+        'staffRole': staffRole,
+        'staffShiftKind': staffShiftKind?.name,
+        'staffNeededGenerally': staffNeededGenerally,
+        'staffDays': staffDays,
         'targetYear': targetYear,
         'targetMonth': targetMonth,
         'createdAt': createdAt.toIso8601String(),
@@ -572,6 +619,13 @@ class Announcement {
         body: j['body'] as String? ?? '',
         isPinned: j['isPinned'] as bool? ?? false,
         isMonthlySchedule: j['isMonthlySchedule'] as bool? ?? false,
+        isStaffSearch: j['isStaffSearch'] as bool? ?? false,
+        staffRole: j['staffRole'] as String?,
+        staffShiftKind: j['staffShiftKind'] != null
+            ? ShiftKindX.fromString(j['staffShiftKind'] as String?)
+            : null,
+        staffNeededGenerally: j['staffNeededGenerally'] as bool? ?? false,
+        staffDays: List<int>.from(j['staffDays'] as List? ?? []),
         targetYear: j['targetYear'] as int?,
         targetMonth: j['targetMonth'] as int?,
         createdAt:
@@ -592,6 +646,8 @@ class MemberAvailability {
   final int month;
   final Map<int, bool> dayStatuses; // true = Çıxa bilirəm, false = Çıxa bilmirəm
   final int maxShifts;
+  final bool isConfirmed; // Must press "Təsdiqlə və Göndər" to become active!
+  final DateTime? confirmedAt;
 
   const MemberAvailability({
     required this.roomId,
@@ -600,6 +656,8 @@ class MemberAvailability {
     required this.month,
     required this.dayStatuses,
     required this.maxShifts,
+    this.isConfirmed = false,
+    this.confirmedAt,
   });
 
   String get key => '${roomId}_${userId}_${year}_$month';
@@ -607,6 +665,9 @@ class MemberAvailability {
   MemberAvailability copyWith({
     Map<int, bool>? dayStatuses,
     int? maxShifts,
+    bool? isConfirmed,
+    DateTime? confirmedAt,
+    bool clearConfirmedAt = false,
   }) =>
       MemberAvailability(
         roomId: roomId,
@@ -615,6 +676,9 @@ class MemberAvailability {
         month: month,
         dayStatuses: dayStatuses ?? this.dayStatuses,
         maxShifts: maxShifts ?? this.maxShifts,
+        isConfirmed: isConfirmed ?? this.isConfirmed,
+        confirmedAt:
+            clearConfirmedAt ? null : (confirmedAt ?? this.confirmedAt),
       );
 
   Map<String, dynamic> toJson() => {
@@ -624,6 +688,8 @@ class MemberAvailability {
         'month': month,
         'dayStatuses': dayStatuses.map((k, v) => MapEntry(k.toString(), v)),
         'maxShifts': maxShifts,
+        'isConfirmed': isConfirmed,
+        'confirmedAt': confirmedAt?.toIso8601String(),
       };
 
   factory MemberAvailability.fromJson(Map<String, dynamic> j) =>
@@ -635,6 +701,10 @@ class MemberAvailability {
         dayStatuses: (j['dayStatuses'] as Map<String, dynamic>? ?? {})
             .map((k, v) => MapEntry(int.parse(k), v as bool)),
         maxShifts: j['maxShifts'] as int? ?? 10,
+        isConfirmed: j['isConfirmed'] as bool? ?? false,
+        confirmedAt: j['confirmedAt'] != null
+            ? DateTime.tryParse(j['confirmedAt'] as String)
+            : null,
       );
 }
 

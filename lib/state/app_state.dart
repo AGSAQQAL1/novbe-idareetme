@@ -474,6 +474,8 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
     String? department,
     String? avatarId,
     bool clearAvatar = false,
+    String? profileImageBase64,
+    bool clearProfileImage = false,
   }) {
     final u = currentUser;
     if (u == null) return;
@@ -488,6 +490,8 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
       department: department?.trim(),
       avatarId: avatarId,
       clearAvatar: clearAvatar,
+      profileImageBase64: profileImageBase64,
+      clearProfileImage: clearProfileImage,
     );
     _commit();
     _api.patch('/api/me', {
@@ -498,6 +502,10 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
       if (facility != null) 'facility': facility.trim(),
       if (department != null) 'department': department.trim(),
       if (avatarId != null) 'avatarId': avatarId,
+      if (clearProfileImage)
+        'profileImageBase64': null
+      else if (profileImageBase64 != null)
+        'profileImageBase64': profileImageBase64,
     });
   }
 
@@ -754,7 +762,23 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
     required bool postToAnnouncements,
     required String iconKey,
     String? avatarId,
+    String? roomImageBase64,
+    int? colorValue,
   }) async {
+    const palette = [
+      0xFF2F80ED,
+      0xFF0D9488,
+      0xFF7C3AED,
+      0xFFE53935,
+      0xFFD97706,
+      0xFF2F855A,
+      0xFFD93850,
+      0xFF1E3A70,
+      0xFF0891B2,
+      0xFF9333EA,
+    ];
+    final assignedColor =
+        colorValue ?? palette[_rooms.length % palette.length];
     final res = await _api.post('/api/rooms', {
       'name': name.trim(),
       'shiftKind': shiftKind.name,
@@ -768,6 +792,8 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
       'postToAnnouncements': postToAnnouncements,
       'iconKey': iconKey,
       'avatarId': avatarId,
+      'roomImageBase64': roomImageBase64,
+      'colorValue': assignedColor,
     });
     if (!res.ok) return null;
     await refreshFromServer();
@@ -785,6 +811,9 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
     String? note,
     ShiftKind? shiftKind,
     String? avatarId,
+    String? roomImageBase64,
+    bool clearRoomImage = false,
+    int? colorValue,
   }) {
     final idx = _rooms.indexWhere((r) => r.id == roomId);
     if (idx < 0) return;
@@ -799,6 +828,9 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
       note: note?.trim(),
       shiftKind: shiftKind,
       avatarId: avatarId,
+      roomImageBase64: roomImageBase64,
+      clearRoomImage: clearRoomImage,
+      colorValue: colorValue,
       iconKey: av?.iconKey ?? r.iconKey,
     );
     _commit();
@@ -812,8 +844,20 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
       if (note != null) 'note': note.trim(),
       if (shiftKind != null) 'shiftKind': shiftKind.name,
       if (avatarId != null) 'avatarId': avatarId,
+      if (clearRoomImage)
+        'roomImageBase64': null
+      else if (roomImageBase64 != null)
+        'roomImageBase64': roomImageBase64,
+      if (colorValue != null) 'colorValue': colorValue,
       'iconKey': av?.iconKey ?? r.iconKey,
     });
+  }
+
+  Future<String?> leaveRoomAsync(String roomId) async {
+    final res = await _api.post('/api/rooms/$roomId/leave', {});
+    if (!res.ok) return res.error ?? 'Otaqdan çıxmaq alınmadı.';
+    await refreshFromServer();
+    return null;
   }
 
   void deleteRoom(String roomId) {
@@ -1030,11 +1074,6 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
       status: accept ? InviteStatus.accepted : InviteStatus.declined,
     );
     _invites[idx] = inv;
-    _syncRemote('set_doc', {
-      'collection': 'invites',
-      'id': inv.id,
-      'data': inv.toJson(),
-    });
 
     if (accept) {
       final rIdx = _rooms.indexWhere((r) => r.id == inv.roomId);
@@ -1046,12 +1085,26 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
         final blk =
             room.blockedUserIds.where((id) => id != inv.toUserId).toList();
         _rooms[rIdx] = room.copyWith(memberIds: m, blockedUserIds: blk);
-        _syncRemote('update_room', {
-          'roomId': room.id,
-          'memberIds': m,
-          'blockedUserIds': blk,
-        });
       }
+      // Atomic server-side invite acceptance so invited user stays permanently in room!
+      _syncRemote('accept_invite', {'inviteId': inv.id});
+      final u = currentUser;
+      final room = roomById(inv.roomId);
+      if (u != null && room != null) {
+        _pushNotification(
+          type: NotificationType.newAnnouncement,
+          recipientId: room.ownerId,
+          title: 'Dəvət qəbul edildi',
+          body: '${u.fullName} "${room.name}" otağına qoşuldu.',
+          roomId: room.id,
+        );
+      }
+    } else {
+      _syncRemote('set_doc', {
+        'collection': 'invites',
+        'id': inv.id,
+        'data': inv.toJson(),
+      });
     }
     _commit();
   }
@@ -1078,6 +1131,57 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
     }).toList();
     list.sort((a, b) => b.createdAt.compareTo(a.createdAt));
     return list;
+  }
+
+  void createStaffSearchAnnouncement({
+    required String roomId,
+    required String role,
+    required ShiftKind shiftKind,
+    required bool neededGenerally,
+    required List<int> selectedDays,
+    required int targetYear,
+    required int targetMonth,
+    required String note,
+  }) {
+    final u = currentUser;
+    final room = roomById(roomId);
+    if (u == null || room == null) return;
+    final daysText = neededGenerally
+        ? 'Ümumiyyətlə növbətçi lazımdır'
+        : '${AzDates.monthYear(targetYear, targetMonth)}: ${(List<int>.from(selectedDays)..sort()).join(', ')}';
+    final ann = Announcement(
+      id: 'ann_${_uuid.v4().substring(0, 8)}',
+      roomId: roomId,
+      authorId: u.id,
+      title: 'İşçi axtarışı: $role (${shiftKind.shortLabel})',
+      body: note.trim().isEmpty ? daysText : '${note.trim()}\n$daysText',
+      isStaffSearch: true,
+      staffRole: role,
+      staffShiftKind: shiftKind,
+      staffNeededGenerally: neededGenerally,
+      staffDays: neededGenerally ? const [] : (List<int>.from(selectedDays)..sort()),
+      targetYear: targetYear,
+      targetMonth: targetMonth,
+      createdAt: DateTime.now(),
+    );
+    _announcements.insert(0, ann);
+    _syncRemote('set_doc', {
+      'collection': 'announcements',
+      'id': ann.id,
+      'data': ann.toJson(),
+    });
+    for (final mid in room.memberIds) {
+      if (mid == u.id) continue;
+      _pushNotification(
+        type: NotificationType.newAnnouncement,
+        recipientId: mid,
+        title: '${room.name} — İşçi axtarışı ($role)',
+        body: '${shiftKind.label} • $daysText',
+        roomId: roomId,
+        relatedId: ann.id,
+      );
+    }
+    _commit();
   }
 
   void createAnnouncement({
@@ -1228,6 +1332,8 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
     required int day,
     required bool canWork,
   }) {
+    final cfg = scheduleConfigFor(roomId, year, month);
+    if (cfg.isPublished) return;
     final idx = _availabilities.indexWhere((a) =>
         a.roomId == roomId &&
         a.userId == userId &&
@@ -1235,6 +1341,7 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
         a.month == month);
     MemberAvailability updated;
     if (idx >= 0) {
+      if (_availabilities[idx].isConfirmed) return;
       final map = Map<int, bool>.from(_availabilities[idx].dayStatuses)
         ..[day] = canWork;
       updated = _availabilities[idx].copyWith(dayStatuses: map);
@@ -1265,6 +1372,8 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
     required int month,
     required int maxShifts,
   }) {
+    final cfg = scheduleConfigFor(roomId, year, month);
+    if (cfg.isPublished) return;
     final idx = _availabilities.indexWhere((a) =>
         a.roomId == roomId &&
         a.userId == userId &&
@@ -1272,6 +1381,7 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
         a.month == month);
     MemberAvailability updated;
     if (idx >= 0) {
+      if (_availabilities[idx].isConfirmed) return;
       updated = _availabilities[idx].copyWith(maxShifts: maxShifts);
       _availabilities[idx] = updated;
     } else {
@@ -1293,7 +1403,7 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
     _commit();
   }
 
-  bool hasRespondedAvailability(
+  bool hasConfirmedAvailability(
     String roomId,
     String userId,
     int year,
@@ -1304,20 +1414,144 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
           a.userId == userId &&
           a.year == year &&
           a.month == month &&
-          a.dayStatuses.isNotEmpty);
+          a.isConfirmed);
+
+  bool hasRespondedAvailability(
+    String roomId,
+    String userId,
+    int year,
+    int month,
+  ) =>
+      hasConfirmedAvailability(roomId, userId, year, month);
+
+  int confirmedCountForRoom(String roomId, int year, int month) {
+    final room = roomById(roomId);
+    if (room == null) return 0;
+    return room.memberIds
+        .where((mid) => hasConfirmedAvailability(roomId, mid, year, month))
+        .length;
+  }
+
+  void confirmAvailability(String roomId, int year, int month) {
+    final u = currentUser;
+    final room = roomById(roomId);
+    if (u == null || room == null) return;
+    final cfg = scheduleConfigFor(roomId, year, month);
+    if (cfg.isPublished) return;
+
+    final idx = _availabilities.indexWhere((a) =>
+        a.roomId == roomId &&
+        a.userId == u.id &&
+        a.year == year &&
+        a.month == month);
+    MemberAvailability updated;
+    final now = DateTime.now();
+    if (idx >= 0) {
+      updated = _availabilities[idx].copyWith(
+        isConfirmed: true,
+        confirmedAt: now,
+      );
+      _availabilities[idx] = updated;
+    } else {
+      updated = MemberAvailability(
+        roomId: roomId,
+        userId: u.id,
+        year: year,
+        month: month,
+        dayStatuses: {},
+        maxShifts: 10,
+        isConfirmed: true,
+        confirmedAt: now,
+      );
+      _availabilities.add(updated);
+    }
+    _syncRemote('set_doc', {
+      'collection': 'availabilities',
+      'id': updated.key,
+      'data': updated.toJson(),
+    });
+
+    _pushNotification(
+      type: NotificationType.monthlySchedule,
+      recipientId: room.ownerId,
+      title: 'Uyğunluq təsdiqləndi (${room.name})',
+      body: '${u.fullName} öz uyğunluğunu təsdiqlədi',
+      roomId: roomId,
+    );
+
+    final allConfirmed = room.memberIds.isNotEmpty &&
+        room.memberIds
+            .every((mid) => hasConfirmedAvailability(roomId, mid, year, month));
+    if (allConfirmed) {
+      _pushNotification(
+        type: NotificationType.monthlySchedule,
+        recipientId: room.ownerId,
+        title: 'Bütün səsvermələr başa çatdı',
+        body:
+            '${room.name} (${AzDates.monthYear(year, month)}) üzrə bütün iştirakçılar təsdiqlədi. Avtomatik cədvəl quruldu.',
+        roomId: roomId,
+      );
+      generateFairSchedule(roomId: roomId, year: year, month: month);
+      return;
+    }
+    _commit();
+  }
+
+  bool withdrawAvailabilityConfirmation(String roomId, int year, int month) {
+    final u = currentUser;
+    if (u == null) return false;
+    final cfg = scheduleConfigFor(roomId, year, month);
+    if (cfg.isPublished) return false;
+    final idx = _availabilities.indexWhere((a) =>
+        a.roomId == roomId &&
+        a.userId == u.id &&
+        a.year == year &&
+        a.month == month);
+    if (idx < 0) return false;
+    final updated = _availabilities[idx].copyWith(
+      isConfirmed: false,
+      clearConfirmedAt: true,
+    );
+    _availabilities[idx] = updated;
+    _syncRemote('set_doc', {
+      'collection': 'availabilities',
+      'id': updated.key,
+      'data': updated.toJson(),
+    });
+    _commit();
+    return true;
+  }
+
+  ScheduleGenerationResult finalizeVotingAndBuildSchedule({
+    required String roomId,
+    required int year,
+    required int month,
+  }) {
+    final room = roomById(roomId)!;
+    final confirmedCount = confirmedCountForRoom(roomId, year, month);
+    _pushNotification(
+      type: NotificationType.monthlySchedule,
+      recipientId: room.ownerId,
+      title: 'Bütün səsvermələr başa çatdı',
+      body:
+          '${room.name} (${AzDates.monthYear(year, month)}) üzrə səsvermə yekunlaşdırıldı ($confirmedCount/${room.memberIds.length} təsdiqləyib).',
+      roomId: roomId,
+    );
+    return generateFairSchedule(roomId: roomId, year: year, month: month);
+  }
 
   int remindNonRespondingMembers(String roomId, int year, int month) {
     final room = roomById(roomId);
     if (room == null) return 0;
     var count = 0;
     for (final mid in room.memberIds) {
-      if (!hasRespondedAvailability(roomId, mid, year, month)) {
+      if (!hasConfirmedAvailability(roomId, mid, year, month)) {
         _pushNotification(
           type: NotificationType.reminder,
           recipientId: mid,
           title: 'Xatırlatma: ${room.name}',
           body:
-              '${AzDates.monthYear(year, month)} ayı üçün uyğunluq seçimlərinizi tamamlamamısınız.',
+              '${AzDates.monthYear(year, month)} ayı üçün uyğunluq seçimlərinizi təsdiqləməmisiniz.',
           roomId: roomId,
         );
         count++;
@@ -1385,10 +1619,12 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
   }) {
     final room = roomById(roomId)!;
     final config = scheduleConfigFor(roomId, year, month);
+    final confirmedOnly =
+        _availabilities.where((a) => a.isConfirmed).toList();
     final res = FairScheduler.generate(
       room: room,
       config: config,
-      availabilities: _availabilities,
+      availabilities: confirmedOnly,
       allExistingAssignments: _assignments,
     );
     _assignments.removeWhere(
@@ -1799,7 +2035,10 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
     final uid = _currentUserId;
     if (uid == null) return [];
     final list = _notifications
-        .where((n) => n.recipientId == uid && _notifPrefs.allows(n.type))
+        .where((n) =>
+            n.recipientId == uid &&
+            n.type != NotificationType.directMessage &&
+            _notifPrefs.allows(n.type))
         .toList();
     list.sort((a, b) => b.createdAt.compareTo(a.createdAt));
     return list;

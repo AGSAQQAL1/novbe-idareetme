@@ -4,6 +4,7 @@ import '../../core/az_dates.dart';
 import '../../core/theme.dart';
 import '../../state/app_state.dart';
 import '../../widgets/common_widgets.dart';
+import '../profile/user_profile_screen.dart';
 import 'chat_screen.dart';
 
 class MessagesScreen extends StatefulWidget {
@@ -52,6 +53,7 @@ class _MessagesScreenState extends State<MessagesScreen> {
                         initials: u.initials,
                         size: 42,
                         avatar: state.avatarById(u.avatarId),
+                        imageBase64: u.profileImageBase64,
                         isOnline: u.isOnline,
                       ),
                       title: Text(u.fullName,
@@ -174,19 +176,37 @@ class _MessagesScreenState extends State<MessagesScreen> {
                           border: Border.all(color: context.softBorder),
                         ),
                         child: ListTile(
-                          leading: AvatarBadge(
-                            initials: u.initials,
-                            size: 46,
-                            avatar: state.avatarById(u.avatarId),
-                            isOnline: u.isOnline,
+                          leading: GestureDetector(
+                            onTap: () => Navigator.of(context).push(
+                              MaterialPageRoute(
+                                builder: (_) =>
+                                    UserProfileScreen(userId: u.id),
+                              ),
+                            ),
+                            child: AvatarBadge(
+                              initials: u.initials,
+                              size: 46,
+                              avatar: state.avatarById(u.avatarId),
+                              imageBase64: u.profileImageBase64,
+                              isOnline: u.isOnline,
+                            ),
                           ),
                           title: Row(
                             children: [
                               Expanded(
-                                child: Text(
-                                  u.fullName,
-                                  style: const TextStyle(
-                                      fontWeight: FontWeight.w700),
+                                child: GestureDetector(
+                                  onTap: () => Navigator.of(context).push(
+                                    MaterialPageRoute(
+                                      builder: (_) =>
+                                          UserProfileScreen(userId: u.id),
+                                    ),
+                                  ),
+                                  child: Text(
+                                    u.fullName,
+                                    style: const TextStyle(
+                                      fontWeight: FontWeight.w700,
+                                    ),
+                                  ),
                                 ),
                               ),
                               if (last != null)

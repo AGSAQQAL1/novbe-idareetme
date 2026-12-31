@@ -66,6 +66,9 @@ class _RoomDetailScreenState extends State<RoomDetailScreen>
         : state.departments.first;
     var kind = room.shiftKind;
     var avatarId = room.avatarId;
+    var roomImageBase64 = room.roomImageBase64;
+    var clearRoomImage = false;
+    var colorValue = room.colorValue;
 
     showDialog(
       context: context,
@@ -75,6 +78,7 @@ class _RoomDetailScreenState extends State<RoomDetailScreen>
           content: SingleChildScrollView(
             child: Column(
               mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 TextField(
                   controller: nameCtrl,
@@ -113,18 +117,78 @@ class _RoomDetailScreenState extends State<RoomDetailScreen>
                   controller: noteCtrl,
                   decoration: const InputDecoration(labelText: 'Qeyd'),
                 ),
-                const SizedBox(height: 10),
-                OutlinedButton.icon(
-                  onPressed: () async {
-                    final picked = await showMedicalAvatarPicker(
-                      context,
-                      selectedAvatarId: avatarId,
-                      forProfile: false,
+                const SizedBox(height: 12),
+                const Text(
+                  'Təqvim rəngi (Növbələrim)',
+                  style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700),
+                ),
+                const SizedBox(height: 6),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 6,
+                  children: kRoomColorPalette.map((cv) {
+                    final active = cv == colorValue;
+                    return GestureDetector(
+                      onTap: () => setDlg(() => colorValue = cv),
+                      child: Container(
+                        width: 26,
+                        height: 26,
+                        decoration: BoxDecoration(
+                          color: Color(cv),
+                          shape: BoxShape.circle,
+                          border: active
+                              ? Border.all(
+                                  color: context.primaryText, width: 2.5)
+                              : null,
+                        ),
+                        child: active
+                            ? const Icon(Icons.check_rounded,
+                                size: 14, color: Colors.white)
+                            : null,
+                      ),
                     );
-                    if (picked != null) setDlg(() => avatarId = picked.id);
-                  },
-                  icon: const Icon(Icons.photo_library_outlined),
-                  label: const Text('Otaq avatarını dəyiş'),
+                  }).toList(),
+                ),
+                const SizedBox(height: 12),
+                Row(
+                  children: [
+                    RoomIconTile(
+                      iconKey: room.iconKey,
+                      size: 40,
+                      avatar: state.avatarById(avatarId),
+                      imageBase64: clearRoomImage ? null : roomImageBase64,
+                      borderColorValue: colorValue,
+                    ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: OutlinedButton.icon(
+                        onPressed: () async {
+                          final picked = await showMedicalAvatarOrGalleryPicker(
+                            context,
+                            selectedAvatarId:
+                                (clearRoomImage || roomImageBase64 == null)
+                                    ? avatarId
+                                    : null,
+                            forProfile: false,
+                          );
+                          if (picked == null) return;
+                          setDlg(() {
+                            if (picked.hasGalleryImage) {
+                              roomImageBase64 = picked.galleryImageBase64;
+                              clearRoomImage = false;
+                            } else if (picked.avatar != null) {
+                              avatarId = picked.avatar!.id;
+                              roomImageBase64 = null;
+                              clearRoomImage = true;
+                            }
+                          });
+                        },
+                        icon: const Icon(Icons.photo_library_outlined, size: 18),
+                        label: const Text('Şəkil / Avatar dəyiş',
+                            style: TextStyle(fontSize: 12.5)),
+                      ),
+                    ),
+                  ],
                 ),
               ],
             ),
@@ -144,6 +208,9 @@ class _RoomDetailScreenState extends State<RoomDetailScreen>
                   note: noteCtrl.text,
                   shiftKind: kind,
                   avatarId: avatarId,
+                  roomImageBase64: roomImageBase64,
+                  clearRoomImage: clearRoomImage,
+                  colorValue: colorValue,
                 );
                 Navigator.pop(ctx);
                 _toast('Otaq məlumatları yeniləndi.');
@@ -155,6 +222,41 @@ class _RoomDetailScreenState extends State<RoomDetailScreen>
         ),
       ),
     );
+  }
+
+  Future<void> _confirmLeaveRoom(BuildContext context, Room room) async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Otaqdan çıx'),
+        content: Text(
+          '"${room.name}" otağından çıxmaq istədiyinizə əminsiniz?',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Ləğv et'),
+          ),
+          ElevatedButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            style: ElevatedButton.styleFrom(
+              backgroundColor: AppColors.red,
+              minimumSize: const Size(100, 42),
+            ),
+            child: const Text('Çıx'),
+          ),
+        ],
+      ),
+    );
+    if (ok == true && context.mounted) {
+      final err = await context.read<AppState>().leaveRoomAsync(room.id);
+      if (!context.mounted) return;
+      if (err != null) {
+        _toast(err);
+      } else {
+        Navigator.of(context).pop();
+      }
+    }
   }
 
   Future<void> _confirmDeleteRoom(BuildContext context, Room room) async {
@@ -200,6 +302,8 @@ class _RoomDetailScreenState extends State<RoomDetailScreen>
     }
 
     final isOwner = room.ownerId == user.id || state.isCurrentAdmin;
+    final isMember = room.memberIds.contains(user.id);
+    final canLeave = isMember && room.ownerId != user.id;
     final canEditRoom = isOwner || state.canManageRooms;
     final canManageAnn =
         room.isOwnerOrModerator(user.id) || state.canManageAnnouncements;
@@ -212,7 +316,27 @@ class _RoomDetailScreenState extends State<RoomDetailScreen>
       appBar: AppBar(
         title: Column(
           children: [
-            Text(room.name, style: const TextStyle(fontSize: 17.5)),
+            Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Container(
+                  width: 9,
+                  height: 9,
+                  margin: const EdgeInsets.only(right: 6),
+                  decoration: BoxDecoration(
+                    color: Color(room.colorValue),
+                    shape: BoxShape.circle,
+                  ),
+                ),
+                Flexible(
+                  child: Text(
+                    room.name,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(fontSize: 17.5),
+                  ),
+                ),
+              ],
+            ),
             Text(
               '${room.hospitalName} • ${room.shiftKind.shortLabel}',
               style: TextStyle(
@@ -224,18 +348,29 @@ class _RoomDetailScreenState extends State<RoomDetailScreen>
           ],
         ),
         actions: [
-          if (canEditRoom)
+          if (canEditRoom || canLeave)
             PopupMenuButton<String>(
               onSelected: (v) {
                 if (v == 'edit') _editRoomDialog(context, room);
                 if (v == 'delete') _confirmDeleteRoom(context, room);
+                if (v == 'leave') _confirmLeaveRoom(context, room);
               },
-              itemBuilder: (_) => const [
-                PopupMenuItem(value: 'edit', child: Text('Otağı redaktə et')),
-                PopupMenuItem(
-                  value: 'delete',
-                  child: Text('Otağı sil', style: TextStyle(color: AppColors.red)),
-                ),
+              itemBuilder: (_) => [
+                if (canEditRoom)
+                  const PopupMenuItem(
+                      value: 'edit', child: Text('Otağı redaktə et')),
+                if (canLeave)
+                  const PopupMenuItem(
+                    value: 'leave',
+                    child: Text('Otaqdan çıx',
+                        style: TextStyle(color: AppColors.red)),
+                  ),
+                if (canEditRoom)
+                  const PopupMenuItem(
+                    value: 'delete',
+                    child: Text('Otağı sil',
+                        style: TextStyle(color: AppColors.red)),
+                  ),
               ],
             ),
         ],
@@ -565,6 +700,212 @@ class _AnnouncementsTab extends StatelessWidget {
     );
   }
 
+  void _showStaffSearchSheet(BuildContext context) {
+    final state = context.read<AppState>();
+    const roles = ['Həkim', 'Tibb bacısı', 'Porter', 'Sanitar', 'Fərdi qeyd'];
+    var selectedRole = roles.first;
+    final customRoleCtrl = TextEditingController();
+    var shiftKind = room.shiftKind;
+    var neededGenerally = false;
+    final daysCount = AzDates.daysInMonth(year, month);
+    final selectedDays = <int>{};
+    final noteCtrl = TextEditingController();
+
+    showModalBottomSheet(
+      context: context,
+      isScrollControlled: true,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setSheet) => SafeArea(
+          child: Padding(
+            padding: EdgeInsets.fromLTRB(
+              18,
+              18,
+              18,
+              MediaQuery.of(ctx).viewInsets.bottom + 20,
+            ),
+            child: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  const Text(
+                    'Yeni Elan — İşçi axtarışı',
+                    style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800),
+                  ),
+                  const SizedBox(height: 12),
+                  const Text(
+                    '1. Vəzifə seçimi:',
+                    style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700),
+                  ),
+                  const SizedBox(height: 6),
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 6,
+                    children: roles.map((r) {
+                      final active = r == selectedRole;
+                      return ChoiceChip(
+                        label: Text(r),
+                        selected: active,
+                        selectedColor: AppColors.amberSoft,
+                        onSelected: (_) => setSheet(() => selectedRole = r),
+                      );
+                    }).toList(),
+                  ),
+                  if (selectedRole == 'Fərdi qeyd') ...[
+                    const SizedBox(height: 8),
+                    TextField(
+                      controller: customRoleCtrl,
+                      decoration: const InputDecoration(
+                        hintText: 'Vəzifəni daxil edin...',
+                      ),
+                    ),
+                  ],
+                  const SizedBox(height: 12),
+                  const Text(
+                    '2. Növbə rejimi:',
+                    style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700),
+                  ),
+                  const SizedBox(height: 6),
+                  Row(
+                    children: ShiftKind.values.map((k) {
+                      final active = k == shiftKind;
+                      return Expanded(
+                        child: Padding(
+                          padding: EdgeInsets.only(
+                            right: k == ShiftKind.day ? 6 : 0,
+                            left: k == ShiftKind.night ? 6 : 0,
+                          ),
+                          child: ChoiceChip(
+                            label: Center(child: Text(k.label)),
+                            selected: active,
+                            selectedColor: k == ShiftKind.night
+                                ? AppColors.purpleSoft
+                                : const Color(0xFFDCEAFE),
+                            onSelected: (_) => setSheet(() => shiftKind = k),
+                          ),
+                        ),
+                      );
+                    }).toList(),
+                  ),
+                  const SizedBox(height: 12),
+                  const Text(
+                    '3. Müddət / Qrafik:',
+                    style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700),
+                  ),
+                  CheckboxListTile(
+                    contentPadding: EdgeInsets.zero,
+                    dense: true,
+                    value: neededGenerally,
+                    onChanged: (v) =>
+                        setSheet(() => neededGenerally = v ?? false),
+                    title: const Text(
+                      'Ümumiyyətlə növbətçi lazımdır',
+                      style:
+                          TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
+                    ),
+                  ),
+                  if (!neededGenerally) ...[
+                    Text(
+                      '${AzDates.monthYear(year, month)} üzrə günləri seçin:',
+                      style: TextStyle(fontSize: 12, color: context.mutedText),
+                    ),
+                    const SizedBox(height: 6),
+                    Wrap(
+                      spacing: 6,
+                      runSpacing: 6,
+                      children: List.generate(daysCount, (idx) {
+                        final d = idx + 1;
+                        final active = selectedDays.contains(d);
+                        return InkWell(
+                          borderRadius: BorderRadius.circular(8),
+                          onTap: () => setSheet(() {
+                            active
+                                ? selectedDays.remove(d)
+                                : selectedDays.add(d);
+                          }),
+                          child: Container(
+                            width: 38,
+                            height: 34,
+                            alignment: Alignment.center,
+                            decoration: BoxDecoration(
+                              color: active
+                                  ? AppColors.amberCard
+                                  : context.cardBg,
+                              borderRadius: BorderRadius.circular(8),
+                              border: Border.all(
+                                color: active
+                                    ? AppColors.amberCard
+                                    : context.softBorder,
+                              ),
+                            ),
+                            child: Text(
+                              '$d',
+                              style: TextStyle(
+                                fontSize: 12.5,
+                                fontWeight: FontWeight.w700,
+                                color:
+                                    active ? Colors.white : context.primaryText,
+                              ),
+                            ),
+                          ),
+                        );
+                      }),
+                    ),
+                  ],
+                  const SizedBox(height: 12),
+                  TextField(
+                    controller: noteCtrl,
+                    maxLines: 2,
+                    decoration: const InputDecoration(
+                      labelText: '4. Qeyd hissəsi',
+                      hintText: 'Əlavə şərtlər və ya əlaqə qeydi...',
+                    ),
+                  ),
+                  const SizedBox(height: 16),
+                  ElevatedButton(
+                    onPressed: () {
+                      final roleText = selectedRole == 'Fərdi qeyd'
+                          ? (customRoleCtrl.text.trim().isEmpty
+                              ? 'Növbətçi'
+                              : customRoleCtrl.text.trim())
+                          : selectedRole;
+                      if (!neededGenerally && selectedDays.isEmpty) {
+                        onToast(
+                            'Tarix seçin və ya "Ümumiyyətlə növbətçi lazımdır" işarələyin.');
+                        return;
+                      }
+                      state.createStaffSearchAnnouncement(
+                        roomId: room.id,
+                        role: roleText,
+                        shiftKind: shiftKind,
+                        neededGenerally: neededGenerally,
+                        selectedDays: selectedDays.toList(),
+                        targetYear: year,
+                        targetMonth: month,
+                        note: noteCtrl.text,
+                      );
+                      Navigator.pop(ctx);
+                      onToast('İşçi axtarışı elanı paylaşıldı!');
+                    },
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: AppColors.amberCard,
+                      minimumSize: const Size(double.infinity, 48),
+                    ),
+                    child: const Text(
+                      'Elanı yerləşdir',
+                      style:
+                          TextStyle(fontSize: 15.5, fontWeight: FontWeight.w700),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final state = context.watch<AppState>();
@@ -579,27 +920,43 @@ class _AnnouncementsTab extends StatelessWidget {
               Expanded(
                 child: ElevatedButton.icon(
                   onPressed: () => _showTextAnnouncementDialog(context),
-                  icon: const Icon(Icons.campaign_outlined, size: 18),
-                  label: const Text('Mətn elanı', style: TextStyle(fontSize: 13)),
+                  icon: const Icon(Icons.campaign_outlined, size: 17),
+                  label:
+                      const Text('Mətn elanı', style: TextStyle(fontSize: 12.5)),
                   style: ElevatedButton.styleFrom(
                     backgroundColor: AppColors.primaryBlue,
-                    minimumSize: const Size(0, 44),
+                    minimumSize: const Size(0, 42),
                   ),
                 ),
               ),
-              const SizedBox(width: 10),
+              const SizedBox(width: 8),
               Expanded(
                 child: ElevatedButton.icon(
                   onPressed: () => _showNewShiftAnnouncementSheet(context),
-                  icon: const Icon(Icons.calendar_today_rounded, size: 16),
-                  label: const Text('Yeni ay elanı', style: TextStyle(fontSize: 13)),
+                  icon: const Icon(Icons.calendar_today_rounded, size: 15),
+                  label: const Text('Yeni ay elanı',
+                      style: TextStyle(fontSize: 12.5)),
                   style: ElevatedButton.styleFrom(
                     backgroundColor: AppColors.teal,
-                    minimumSize: const Size(0, 44),
+                    minimumSize: const Size(0, 42),
                   ),
                 ),
               ),
             ],
+          ),
+          const SizedBox(height: 8),
+          SizedBox(
+            width: double.infinity,
+            child: ElevatedButton.icon(
+              onPressed: () => _showStaffSearchSheet(context),
+              icon: const Icon(Icons.person_search_rounded, size: 18),
+              label: const Text('İşçi axtarışı elanı',
+                  style: TextStyle(fontSize: 13)),
+              style: ElevatedButton.styleFrom(
+                backgroundColor: AppColors.amberCard,
+                minimumSize: const Size(0, 42),
+              ),
+            ),
           ),
           const SizedBox(height: 14),
         ],
@@ -684,6 +1041,7 @@ class _AnnouncementCardState extends State<_AnnouncementCard> {
                 initials: author?.initials ?? 'İ',
                 size: 34,
                 avatar: state.avatarById(author?.avatarId),
+                imageBase64: author?.profileImageBase64,
               ),
               const SizedBox(width: 10),
               Expanded(
@@ -738,6 +1096,36 @@ class _AnnouncementCardState extends State<_AnnouncementCard> {
               text: 'Yeni ayın növbə elanı',
               bgColor: AppColors.tealSurface,
               textColor: AppColors.teal,
+            ),
+            const SizedBox(height: 6),
+          ],
+          if (ann.isStaffSearch) ...[
+            Wrap(
+              spacing: 6,
+              runSpacing: 4,
+              children: [
+                const StatusPill(
+                  text: 'İşçi axtarışı',
+                  bgColor: AppColors.amberSoft,
+                  textColor: AppColors.amberCard,
+                ),
+                if (ann.staffRole != null && ann.staffRole!.isNotEmpty)
+                  StatusPill(
+                    text: ann.staffRole!,
+                    bgColor: const Color(0xFFDCEAFE),
+                    textColor: AppColors.primaryBlue,
+                  ),
+                if (ann.staffShiftKind != null)
+                  StatusPill(
+                    text: ann.staffShiftKind!.label,
+                    bgColor: ann.staffShiftKind == ShiftKind.night
+                        ? AppColors.purpleSoft
+                        : AppColors.greenSoft,
+                    textColor: ann.staffShiftKind == ShiftKind.night
+                        ? AppColors.purple
+                        : AppColors.green,
+                  ),
+              ],
             ),
             const SizedBox(height: 6),
           ],
@@ -810,6 +1198,7 @@ class _AnnouncementCardState extends State<_AnnouncementCard> {
                       initials: cu?.initials ?? 'İ',
                       size: 26,
                       avatar: state.avatarById(cu?.avatarId),
+                      imageBase64: cu?.profileImageBase64,
                     ),
                     const SizedBox(width: 8),
                     Expanded(
@@ -1167,12 +1556,13 @@ class _ScheduleTab extends StatelessWidget {
       historicalSpecial: histSpec,
     );
 
-    final respondedIds = room.memberIds
-        .where((mid) => state.hasRespondedAvailability(room.id, mid, year, month))
+    final confirmedIds = room.memberIds
+        .where((mid) => state.hasConfirmedAvailability(room.id, mid, year, month))
         .toList();
     final pendingIds = room.memberIds
-        .where((mid) => !respondedIds.contains(mid))
+        .where((mid) => !confirmedIds.contains(mid))
         .toList();
+    final canEditMyAvail = !myAvail.isConfirmed && !config.isPublished;
 
     final pendingSwaps = state.allSwaps
         .where((s) => s.roomId == room.id && s.status == SwapStatus.pending)
@@ -1235,22 +1625,40 @@ class _ScheduleTab extends StatelessWidget {
             decoration: BoxDecoration(
               color: context.cardBg,
               borderRadius: BorderRadius.circular(16),
-              border: Border.all(color: context.softBorder),
+              border: Border.all(
+                color: myAvail.isConfirmed
+                    ? AppColors.green.withValues(alpha: 0.6)
+                    : context.softBorder,
+              ),
             ),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text(
-                  'Mənim uyğunluq seçiminim',
-                  style: TextStyle(
-                    fontSize: 15,
-                    fontWeight: FontWeight.w700,
-                    color: context.primaryText,
-                  ),
+                Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        'Mənim uyğunluq seçiminim',
+                        style: TextStyle(
+                          fontSize: 15,
+                          fontWeight: FontWeight.w700,
+                          color: context.primaryText,
+                        ),
+                      ),
+                    ),
+                    if (myAvail.isConfirmed)
+                      const StatusPill(
+                        text: 'Təsdiqlənib',
+                        bgColor: AppColors.greenSoft,
+                        textColor: AppColors.green,
+                      ),
+                  ],
                 ),
                 const SizedBox(height: 4),
                 Text(
-                  'Günə toxunaraq "Çıxa bilirəm" (yaşıl) / "Çıxa bilmirəm" (qırmızı) seçin. Şənbə-bazar sarı çərçivəlidir.',
+                  myAvail.isConfirmed
+                      ? 'Seçiminiz təsdiqlənib və otaq sahibinə göndərilib. Cədvəl dərc olunana qədər geri götürüb redaktə edə bilərsiniz.'
+                      : 'Günə toxunaraq "Çıxa bilirəm" (yaşıl) / "Çıxa bilmirəm" (qırmızı) seçin, sonra "Təsdiqlə və Göndər" düyməsini sıxın.',
                   style: TextStyle(fontSize: 12, color: context.mutedText),
                 ),
                 const SizedBox(height: 10),
@@ -1267,7 +1675,7 @@ class _ScheduleTab extends StatelessWidget {
                     const Spacer(),
                     IconButton(
                       icon: const Icon(Icons.remove_circle_outline),
-                      onPressed: myAvail.maxShifts > 1
+                      onPressed: (canEditMyAvail && myAvail.maxShifts > 1)
                           ? () => state.setMaxShifts(
                                 roomId: room.id,
                                 userId: uid,
@@ -1286,15 +1694,16 @@ class _ScheduleTab extends StatelessWidget {
                     ),
                     IconButton(
                       icon: const Icon(Icons.add_circle_outline),
-                      onPressed: myAvail.maxShifts < daysCount
-                          ? () => state.setMaxShifts(
-                                roomId: room.id,
-                                userId: uid,
-                                year: year,
-                                month: month,
-                                maxShifts: myAvail.maxShifts + 1,
-                              )
-                          : null,
+                      onPressed:
+                          (canEditMyAvail && myAvail.maxShifts < daysCount)
+                              ? () => state.setMaxShifts(
+                                    roomId: room.id,
+                                    userId: uid,
+                                    year: year,
+                                    month: month,
+                                    maxShifts: myAvail.maxShifts + 1,
+                                  )
+                              : null,
                     ),
                   ],
                 ),
@@ -1323,51 +1732,96 @@ class _ScheduleTab extends StatelessWidget {
                     }
                     return InkWell(
                       borderRadius: BorderRadius.circular(10),
-                      onTap: () {
-                        state.setDayAvailability(
-                          roomId: room.id,
-                          userId: uid,
-                          year: year,
-                          month: month,
-                          day: day,
-                          canWork: status != true,
-                        );
-                      },
-                      child: Container(
-                        width: 40,
-                        height: 36,
-                        decoration: BoxDecoration(
-                          color: bg,
-                          borderRadius: BorderRadius.circular(10),
-                          border: Border.all(
-                            color: isSpec
-                                ? AppColors.purple
-                                : isWk
-                                    ? AppColors.amber
-                                    : Colors.transparent,
-                            width: (isSpec || isWk) ? 1.6 : 0,
+                      onTap: !canEditMyAvail
+                          ? null
+                          : () {
+                              state.setDayAvailability(
+                                roomId: room.id,
+                                userId: uid,
+                                year: year,
+                                month: month,
+                                day: day,
+                                canWork: status != true,
+                              );
+                            },
+                      child: Opacity(
+                        opacity: canEditMyAvail ? 1 : 0.72,
+                        child: Container(
+                          width: 40,
+                          height: 36,
+                          decoration: BoxDecoration(
+                            color: bg,
+                            borderRadius: BorderRadius.circular(10),
+                            border: Border.all(
+                              color: isSpec
+                                  ? AppColors.purple
+                                  : isWk
+                                      ? AppColors.amber
+                                      : Colors.transparent,
+                              width: (isSpec || isWk) ? 1.6 : 0,
+                            ),
                           ),
-                        ),
-                        alignment: Alignment.center,
-                        child: Text(
-                          '$day',
-                          style: TextStyle(
-                            color: fg,
-                            fontWeight: FontWeight.w700,
-                            fontSize: 13,
+                          alignment: Alignment.center,
+                          child: Text(
+                            '$day',
+                            style: TextStyle(
+                              color: fg,
+                              fontWeight: FontWeight.w700,
+                              fontSize: 13,
+                            ),
                           ),
                         ),
                       ),
                     );
                   }),
                 ),
+                const SizedBox(height: 12),
+                if (!config.isPublished)
+                  if (myAvail.isConfirmed)
+                    OutlinedButton.icon(
+                      onPressed: () {
+                        final ok = state.withdrawAvailabilityConfirmation(
+                          room.id,
+                          year,
+                          month,
+                        );
+                        if (ok) {
+                          onToast(
+                              'Təsdiq geri götürüldü. Seçiminizi yenidən redaktə edə bilərsiniz.');
+                        }
+                      },
+                      icon: const Icon(Icons.edit_outlined, size: 17),
+                      label: const Text('Seçimi geri götür / Redaktə et'),
+                      style: OutlinedButton.styleFrom(
+                        foregroundColor: AppColors.amberCard,
+                        side: const BorderSide(color: AppColors.amber),
+                        minimumSize: const Size(double.infinity, 44),
+                      ),
+                    )
+                  else
+                    ElevatedButton.icon(
+                      onPressed: () {
+                        state.confirmAvailability(room.id, year, month);
+                        onToast(
+                            'Uyğunluq seçiminiz təsdiqləndi və otaq sahibinə göndərildi!');
+                      },
+                      icon: const Icon(Icons.check_circle_rounded, size: 18),
+                      label: const Text(
+                        'Təsdiqlə və Göndər',
+                        style: TextStyle(fontWeight: FontWeight.w700),
+                      ),
+                      style: ElevatedButton.styleFrom(
+                        backgroundColor: AppColors.green,
+                        minimumSize: const Size(double.infinity, 46),
+                      ),
+                    ),
               ],
             ),
           ),
           const SizedBox(height: 14),
         ],
 
-        // Shared Voting Overview ("Ümumi seçimlər") + Who voted / hasn't voted
+        // Shared Voting Overview ("Ümumi seçimlər") + Live Owner Counter
         Container(
           padding: const EdgeInsets.all(14),
           decoration: BoxDecoration(
@@ -1378,50 +1832,74 @@ class _ScheduleTab extends StatelessWidget {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Row(
-                children: [
-                  Expanded(
-                    child: Text(
-                      state.tr('all_votes_view'),
-                      style: TextStyle(
-                        fontSize: 15,
-                        fontWeight: FontWeight.w700,
-                        color: context.primaryText,
-                      ),
-                    ),
+              Text(
+                state.tr('all_votes_view'),
+                style: TextStyle(
+                  fontSize: 15,
+                  fontWeight: FontWeight.w700,
+                  color: context.primaryText,
+                ),
+              ),
+              const SizedBox(height: 6),
+              Container(
+                width: double.infinity,
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                decoration: BoxDecoration(
+                  color: pendingIds.isEmpty
+                      ? AppColors.greenSoft
+                      : context.tintBlueBg,
+                  borderRadius: BorderRadius.circular(10),
+                ),
+                child: Text(
+                  '${room.memberIds.length} iştirakçıdan ${confirmedIds.length}-ü təsdiqləyib',
+                  textAlign: TextAlign.center,
+                  style: TextStyle(
+                    fontSize: 13.5,
+                    fontWeight: FontWeight.w800,
+                    color: pendingIds.isEmpty
+                        ? AppColors.green
+                        : AppColors.primaryBlue,
                   ),
-                  StatusPill(
-                    text: 'Səs verib: ${respondedIds.length}/${room.memberIds.length}',
-                    bgColor: AppColors.greenSoft,
-                    textColor: AppColors.green,
-                  ),
-                ],
+                ),
               ),
               const SizedBox(height: 8),
               ...room.memberIds.map((mid) {
                 final u = state.userById(mid);
-                final voted = respondedIds.contains(mid);
+                final voted = confirmedIds.contains(mid);
                 final av = state.availabilityFor(room.id, mid, year, month);
                 final yesCount =
                     av.dayStatuses.values.where((v) => v == true).length;
                 final noCount =
                     av.dayStatuses.values.where((v) => v == false).length;
+                final pColor = participantColor(mid);
                 return Padding(
                   padding: const EdgeInsets.symmetric(vertical: 4),
                   child: Row(
                     children: [
+                      Container(
+                        width: 4,
+                        height: 26,
+                        margin: const EdgeInsets.only(right: 6),
+                        decoration: BoxDecoration(
+                          color: pColor,
+                          borderRadius: BorderRadius.circular(4),
+                        ),
+                      ),
                       AvatarBadge(
                         initials: u?.initials ?? 'İ',
                         size: 28,
                         avatar: state.avatarById(u?.avatarId),
+                        imageBase64: u?.profileImageBase64,
                       ),
                       const SizedBox(width: 8),
                       Expanded(
                         child: Text(
                           u?.fullName ?? mid,
-                          style: const TextStyle(
+                          style: TextStyle(
                             fontSize: 13,
-                            fontWeight: FontWeight.w600,
+                            fontWeight: FontWeight.w700,
+                            color: pColor,
                           ),
                         ),
                       ),
@@ -1436,7 +1914,7 @@ class _ScheduleTab extends StatelessWidget {
                         )
                       else
                         const StatusPill(
-                          text: 'Cavab verməyib',
+                          text: 'Təsdiqləməyib',
                           bgColor: AppColors.redSoft,
                           textColor: AppColors.red,
                         ),
@@ -1450,12 +1928,38 @@ class _ScheduleTab extends StatelessWidget {
                   onPressed: () {
                     final cnt = state.remindNonRespondingMembers(
                         room.id, year, month);
-                    onToast('$cnt cavab verməyən iştirakçıya xatırlatma göndərildi.');
+                    onToast(
+                        '$cnt cavab verməyən iştirakçıya xatırlatma göndərildi.');
                   },
-                  icon: const Icon(Icons.notifications_active_outlined, size: 17),
+                  icon:
+                      const Icon(Icons.notifications_active_outlined, size: 17),
                   label: Text(state.tr('remind_non_responders')),
                   style: OutlinedButton.styleFrom(
                     minimumSize: const Size(double.infinity, 40),
+                  ),
+                ),
+              ],
+              if (canManage && !config.isPublished) ...[
+                const SizedBox(height: 8),
+                ElevatedButton.icon(
+                  onPressed: () {
+                    final res = state.finalizeVotingAndBuildSchedule(
+                      roomId: room.id,
+                      year: year,
+                      month: month,
+                    );
+                    onToast(res.emptyDays.isEmpty
+                        ? 'Bütün səsvermələr başa çatdı! Avtomatik cədvəl quruldu.'
+                        : 'Səsvermə yekunlaşdırıldı (${res.emptyDays.length} boş gün var).');
+                  },
+                  icon: const Icon(Icons.done_all_rounded, size: 18),
+                  label: const Text(
+                    'Səsverməni yekunlaşdır və cədvəli qur',
+                    style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700),
+                  ),
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: AppColors.teal,
+                    minimumSize: const Size(double.infinity, 44),
                   ),
                 ),
               ],
@@ -1723,27 +2227,39 @@ class _ScheduleTab extends StatelessWidget {
             final assignedUser =
                 a.userId != null ? state.userById(a.userId!) : null;
             final isMine = a.userId == uid;
+            final pColor =
+                a.userId != null ? participantColor(a.userId!) : AppColors.red;
             return Container(
               margin: const EdgeInsets.only(bottom: 8),
               padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
               decoration: BoxDecoration(
                 color: a.isEmpty
                     ? AppColors.redSoft
-                        .withValues(alpha: context.isDark ? 0.2 : 1)
-                    : context.cardBg,
+                        .withValues(alpha: context.isDark ? 0.25 : 1)
+                    : pColor.withValues(alpha: context.isDark ? 0.14 : 0.08),
                 borderRadius: BorderRadius.circular(14),
                 border: Border.all(
                   color: a.isEmpty
-                      ? AppColors.red.withValues(alpha: 0.4)
+                      ? AppColors.red.withValues(alpha: 0.65)
                       : a.markedAbsent
                           ? AppColors.amber
-                          : context.softBorder,
+                          : pColor.withValues(alpha: 0.4),
+                  width: a.isEmpty ? 1.4 : 1.1,
                 ),
               ),
               child: Row(
                 children: [
+                  Container(
+                    width: 4.5,
+                    height: 38,
+                    margin: const EdgeInsets.only(right: 8),
+                    decoration: BoxDecoration(
+                      color: a.isEmpty ? AppColors.red : pColor,
+                      borderRadius: BorderRadius.circular(4),
+                    ),
+                  ),
                   SizedBox(
-                    width: 60,
+                    width: 58,
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
@@ -1767,16 +2283,37 @@ class _ScheduleTab extends StatelessWidget {
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Text(
-                          assignedUser?.fullName ?? state.tr('empty_day'),
-                          style: TextStyle(
-                            fontWeight: FontWeight.w700,
-                            fontSize: 13.5,
-                            color: a.isEmpty
-                                ? AppColors.red
-                                : context.primaryText,
+                        if (a.isEmpty)
+                          const StatusPill(
+                            text: 'Boş Gün',
+                            bgColor: AppColors.red,
+                            textColor: Colors.white,
+                          )
+                        else
+                          Row(
+                            children: [
+                              Container(
+                                width: 8,
+                                height: 8,
+                                margin: const EdgeInsets.only(right: 6),
+                                decoration: BoxDecoration(
+                                  color: pColor,
+                                  shape: BoxShape.circle,
+                                ),
+                              ),
+                              Expanded(
+                                child: Text(
+                                  assignedUser?.fullName ?? a.userId!,
+                                  style: TextStyle(
+                                    fontWeight: FontWeight.w800,
+                                    fontSize: 13.5,
+                                    color: pColor,
+                                  ),
+                                ),
+                              ),
+                            ],
                           ),
-                        ),
+                        const SizedBox(height: 3),
                         Wrap(
                           spacing: 4,
                           runSpacing: 2,
@@ -1886,14 +2423,16 @@ class _ScheduleTab extends StatelessWidget {
                             initials: u?.initials ?? 'İ',
                             size: 28,
                             avatar: state.avatarById(u?.avatarId),
+                            imageBase64: u?.profileImageBase64,
                           ),
                           const SizedBox(width: 8),
                           Expanded(
                             child: Text(
                               u?.fullName ?? st.userId,
-                              style: const TextStyle(
+                              style: TextStyle(
                                 fontSize: 13.5,
                                 fontWeight: FontWeight.w700,
+                                color: participantColor(st.userId),
                               ),
                             ),
                           ),
@@ -2203,6 +2742,7 @@ class _MembersTab extends StatelessWidget {
                 initials: u?.initials ?? 'İ',
                 size: 40,
                 avatar: state.avatarById(u?.avatarId),
+                imageBase64: u?.profileImageBase64,
                 isOnline: u?.isOnline ?? false,
                 bgColor:
                     memberIsOwner ? AppColors.navy : const Color(0xFF475569),

@@ -2,16 +2,26 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import '../core/theme.dart';
 import '../models/models.dart';
+import '../services/image_helper.dart';
 import '../state/app_state.dart';
 import 'common_widgets.dart';
 
-/// Opens the unified Medical Avatar Library picker for either profiles or rooms.
-Future<MedicalAvatar?> showMedicalAvatarPicker(
+class AvatarPickResult {
+  final MedicalAvatar? avatar;
+  final String? galleryImageBase64;
+  const AvatarPickResult({this.avatar, this.galleryImageBase64});
+
+  bool get hasGalleryImage =>
+      galleryImageBase64 != null && galleryImageBase64!.isNotEmpty;
+}
+
+/// Opens the unified Medical Avatar Library picker with "Qalereyadan şəkil seç" button!
+Future<AvatarPickResult?> showMedicalAvatarOrGalleryPicker(
   BuildContext context, {
   String? selectedAvatarId,
   required bool forProfile,
 }) {
-  return showModalBottomSheet<MedicalAvatar>(
+  return showModalBottomSheet<AvatarPickResult>(
     context: context,
     isScrollControlled: true,
     builder: (ctx) {
@@ -25,12 +35,34 @@ Future<MedicalAvatar?> showMedicalAvatarPicker(
           padding: const EdgeInsets.fromLTRB(20, 18, 20, 24),
           child: Column(
             mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               Text(
                 state.tr('avatar_library'),
                 style:
                     const TextStyle(fontSize: 18, fontWeight: FontWeight.w800),
+              ),
+              const SizedBox(height: 12),
+              OutlinedButton.icon(
+                onPressed: () async {
+                  final b64 = await ImageHelper.pickCompressedBase64();
+                  if (b64 != null && ctx.mounted) {
+                    Navigator.pop(
+                      ctx,
+                      AvatarPickResult(galleryImageBase64: b64),
+                    );
+                  }
+                },
+                icon: const Icon(Icons.photo_library_rounded,
+                    color: AppColors.teal),
+                label: const Text(
+                  'Qalereyadan şəkil seç',
+                  style: TextStyle(fontWeight: FontWeight.w700),
+                ),
+                style: OutlinedButton.styleFrom(
+                  minimumSize: const Size(double.infinity, 46),
+                  side: const BorderSide(color: AppColors.teal),
+                ),
               ),
               const SizedBox(height: 14),
               if (avatars.isEmpty)
@@ -40,7 +72,7 @@ Future<MedicalAvatar?> showMedicalAvatarPicker(
                 )
               else
                 ConstrainedBox(
-                  constraints: const BoxConstraints(maxHeight: 360),
+                  constraints: const BoxConstraints(maxHeight: 330),
                   child: GridView.builder(
                     shrinkWrap: true,
                     gridDelegate:
@@ -56,7 +88,10 @@ Future<MedicalAvatar?> showMedicalAvatarPicker(
                       final selected = av.id == selectedAvatarId;
                       return InkWell(
                         borderRadius: BorderRadius.circular(14),
-                        onTap: () => Navigator.pop(ctx, av),
+                        onTap: () => Navigator.pop(
+                          ctx,
+                          AvatarPickResult(avatar: av),
+                        ),
                         child: Container(
                           padding: const EdgeInsets.all(6),
                           decoration: BoxDecoration(

@@ -164,4 +164,82 @@ void main() {
       expect(res.emptyDays, contains(10));
     });
   });
+
+  group('v4 Models & Serialization', () {
+    test('MemberAvailability persists isConfirmed and confirmedAt', () {
+      final now = DateTime(2026, 12, 31, 18, 0);
+      final av = MemberAvailability(
+        roomId: 'r1',
+        userId: 'u1',
+        year: 2027,
+        month: 1,
+        dayStatuses: const {1: true, 2: false},
+        maxShifts: 8,
+        isConfirmed: true,
+        confirmedAt: now,
+      );
+      final rt = MemberAvailability.fromJson(av.toJson());
+      expect(rt.isConfirmed, isTrue);
+      expect(rt.confirmedAt?.toIso8601String(), now.toIso8601String());
+      final withdrawn = rt.copyWith(isConfirmed: false, clearConfirmedAt: true);
+      expect(withdrawn.isConfirmed, isFalse);
+      expect(withdrawn.confirmedAt, isNull);
+    });
+
+    test('Announcement serializes staff-search fields accurately', () {
+      final ann = Announcement(
+        id: 'ann_s1',
+        roomId: 'r1',
+        authorId: 'u1',
+        title: 'İşçi axtarışı: Həkim (Gecə)',
+        body: 'Təcili növbətçi lazımdır',
+        isStaffSearch: true,
+        staffRole: 'Həkim',
+        staffShiftKind: ShiftKind.night,
+        staffNeededGenerally: false,
+        staffDays: const [5, 12, 19],
+        targetYear: 2027,
+        targetMonth: 1,
+        createdAt: DateTime(2026, 12, 31),
+      );
+      final rt = Announcement.fromJson(ann.toJson());
+      expect(rt.isStaffSearch, isTrue);
+      expect(rt.staffRole, 'Həkim');
+      expect(rt.staffShiftKind, ShiftKind.night);
+      expect(rt.staffNeededGenerally, isFalse);
+      expect(rt.staffDays, [5, 12, 19]);
+    });
+
+    test('Room colorValue and gallery Base64 fields round-trip', () {
+      final av = const MedicalAvatar(
+        id: 'av_custom',
+        label: 'Xüsusi',
+        iconKey: 'doctor',
+        colorValue: 0xFF0D9488,
+        bgValue: 0xFFE6F7F5,
+        imageBase64: 'YWJjZA==',
+      );
+      expect(MedicalAvatar.fromJson(av.toJson()).imageBase64, 'YWJjZA==');
+
+      final room = Room(
+        id: 'r_col',
+        name: 'Kardiologiya',
+        shiftKind: ShiftKind.day,
+        cityDistrict: 'Bakı',
+        hospitalName: 'Klinika',
+        category: 'Kardiologiya',
+        rolePosition: 'Həkim',
+        note: '',
+        roomType: RoomType.publicRoom,
+        ownerId: 'u1',
+        memberIds: ['u1'],
+        roomImageBase64: 'cm9vbQ==',
+        colorValue: 0xFF7C3AED,
+        createdAt: DateTime(2026, 12, 31),
+      );
+      final roomRt = Room.fromJson(room.toJson());
+      expect(roomRt.colorValue, 0xFF7C3AED);
+      expect(roomRt.roomImageBase64, 'cm9vbQ==');
+    });
+  });
 }

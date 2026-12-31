@@ -53,7 +53,6 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
                 _filterChip(ctx, NotificationType.monthlySchedule, 'Yeni növbə elanı'),
                 _filterChip(ctx, NotificationType.conflict, 'Toqquşma'),
                 _filterChip(ctx, NotificationType.invite, 'Dəvət'),
-                _filterChip(ctx, NotificationType.directMessage, 'Mesaj'),
               ],
             ),
             const SizedBox(height: 8),

@@ -256,6 +256,7 @@ class UserProfileScreen extends StatelessWidget {
               initials: user.initials,
               size: 86,
               avatar: state.avatarById(user.avatarId),
+              imageBase64: user.profileImageBase64,
               isOnline: user.isOnline,
             ),
           ),
