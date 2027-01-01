@@ -338,23 +338,140 @@ class _MyShiftsScreenState extends State<MyShiftsScreen> {
     );
   }
 
-  String _formatAlarmOffset(int totalHours) {
-    final days = totalHours ~/ 24;
-    final hours = totalHours % 24;
-    if (days == 0 && hours == 0) return 'Növbə başlayan anda';
-    final parts = <String>[];
-    if (days > 0) parts.add('$days gün');
-    if (hours > 0) parts.add('$hours saat');
-    return '${parts.join(' ')} əvvəl';
+  void _openAlarmEditorDialog(
+    BuildContext context,
+    AppState state, {
+    PersonalShiftAlarm? editing,
+  }) {
+    final joinedRooms = state.myRooms();
+    String scopeKey = editing?.scopeKey ?? 'all';
+    if (scopeKey != 'all' && !joinedRooms.any((r) => r.id == scopeKey)) {
+      scopeKey = 'all';
+    }
+    int daysBefore = editing?.daysBefore ?? 0;
+    int hoursBefore = editing?.hoursBefore ?? 5;
+    final labelCtrl = TextEditingController(text: editing?.label ?? '');
+
+    showDialog(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setDlg) => AlertDialog(
+          title: Text(editing == null
+              ? 'Yeni şəxsi alarm əlavə et'
+              : 'Alarmı redaktə et'),
+          content: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                TextField(
+                  controller: labelCtrl,
+                  decoration: const InputDecoration(
+                    labelText: 'Alarm adı (opsional)',
+                    hintText: 'Məs: Hazırlıq, Çıxış vaxtı...',
+                  ),
+                ),
+                const SizedBox(height: 10),
+                DropdownButtonFormField<String>(
+                  initialValue: scopeKey,
+                  decoration: const InputDecoration(labelText: 'Otaq seçimi'),
+                  items: [
+                    const DropdownMenuItem(
+                      value: 'all',
+                      child: Text('Bütün otaqlar'),
+                    ),
+                    ...joinedRooms.map(
+                      (r) => DropdownMenuItem(
+                        value: r.id,
+                        child: Text(r.name),
+                      ),
+                    ),
+                  ],
+                  onChanged: (v) {
+                    if (v != null) setDlg(() => scopeKey = v);
+                  },
+                ),
+                const SizedBox(height: 10),
+                Row(
+                  children: [
+                    Expanded(
+                      child: DropdownButtonFormField<int>(
+                        initialValue: daysBefore,
+                        decoration: const InputDecoration(
+                            labelText: 'Gün əvvəl (0 daxil)'),
+                        items: List.generate(
+                          31,
+                          (i) => DropdownMenuItem(
+                            value: i,
+                            child: Text('$i gün'),
+                          ),
+                        ),
+                        onChanged: (v) {
+                          if (v != null) setDlg(() => daysBefore = v);
+                        },
+                      ),
+                    ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: DropdownButtonFormField<int>(
+                        initialValue: hoursBefore,
+                        decoration:
+                            const InputDecoration(labelText: 'Saat əvvəl'),
+                        items: List.generate(
+                          24,
+                          (i) => DropdownMenuItem(
+                            value: i,
+                            child: Text('$i saat'),
+                          ),
+                        ),
+                        onChanged: (v) {
+                          if (v != null) setDlg(() => hoursBefore = v);
+                        },
+                      ),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx),
+              child: const Text('Ləğv et'),
+            ),
+            ElevatedButton(
+              onPressed: () {
+                final alarm = PersonalShiftAlarm(
+                  id: editing?.id ??
+                      'pa_${DateTime.now().millisecondsSinceEpoch}_${scopeKey.hashCode & 0xFFF}',
+                  scopeKey: scopeKey,
+                  daysBefore: daysBefore,
+                  hoursBefore: hoursBefore,
+                  label: labelCtrl.text.trim(),
+                  enabled: editing?.enabled ?? true,
+                );
+                state.upsertPersonalAlarm(alarm);
+                Navigator.pop(ctx);
+                ScaffoldMessenger.of(context).showSnackBar(
+                  SnackBar(
+                    content: Text(
+                      editing == null
+                          ? 'Alarm əlavə edildi: ${alarm.displayOffset}'
+                          : 'Alarm yeniləndi: ${alarm.displayOffset}',
+                    ),
+                  ),
+                );
+              },
+              style: ElevatedButton.styleFrom(minimumSize: const Size(110, 42)),
+              child: const Text('Yadda saxla'),
+            ),
+          ],
+        ),
+      ),
+    );
   }
 
   void _showPersonalAlarmSheet(BuildContext context) {
-    final state = context.read<AppState>();
-    final joinedRooms = state.myRooms();
-    String scopeKey = 'all';
-    int daysBefore = 0;
-    int hoursBefore = 5;
-
     showModalBottomSheet(
       context: context,
       isScrollControlled: true,
@@ -362,195 +479,165 @@ class _MyShiftsScreenState extends State<MyShiftsScreen> {
         builder: (ctx, st, _) {
           final user = st.currentUser;
           if (user == null) return const SizedBox.shrink();
-          return StatefulBuilder(
-            builder: (ctx, setSheet) => SafeArea(
-              child: Padding(
-                padding: EdgeInsets.fromLTRB(
-                  18,
-                  18,
-                  18,
-                  MediaQuery.of(ctx).viewInsets.bottom + 24,
-                ),
-                child: SingleChildScrollView(
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Row(
-                        children: [
-                          const Icon(Icons.alarm_rounded,
-                              color: AppColors.primaryBlue),
-                          const SizedBox(width: 8),
-                          const Expanded(
-                            child: Text(
-                              'Şəxsi Növbə Alarmları',
-                              style: TextStyle(
-                                fontSize: 17,
-                                fontWeight: FontWeight.w800,
-                              ),
+          final alarms = user.personalAlarms;
+          return SafeArea(
+            child: Padding(
+              padding: EdgeInsets.fromLTRB(
+                18,
+                18,
+                18,
+                MediaQuery.of(ctx).viewInsets.bottom + 24,
+              ),
+              child: SingleChildScrollView(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
+                        const Icon(Icons.alarm_rounded,
+                            color: AppColors.primaryBlue),
+                        const SizedBox(width: 8),
+                        const Expanded(
+                          child: Text(
+                            'Şəxsi Növbə Alarmları',
+                            style: TextStyle(
+                              fontSize: 17,
+                              fontWeight: FontWeight.w800,
                             ),
-                          ),
-                          Switch(
-                            value: user.personalAlarmsEnabled,
-                            activeTrackColor: AppColors.teal,
-                            onChanged: (v) =>
-                                st.togglePersonalAlarmsEnabled(v),
-                          ),
-                        ],
-                      ),
-                      Text(
-                        'Bütün otaqlar üçün ümumi və ya hər otaq üçün ayrı-ayrı zaman aralığı (0 gün daxil) qura bilərsiniz.',
-                        style:
-                            TextStyle(fontSize: 12, color: context.mutedText),
-                      ),
-                      const SizedBox(height: 12),
-                      DropdownButtonFormField<String>(
-                        initialValue: scopeKey,
-                        decoration:
-                            const InputDecoration(labelText: 'Otaq seçimi'),
-                        items: [
-                          const DropdownMenuItem(
-                            value: 'all',
-                            child: Text('Bütün otaqlar'),
-                          ),
-                          ...joinedRooms.map(
-                            (r) => DropdownMenuItem(
-                              value: r.id,
-                              child: Text(r.name),
-                            ),
-                          ),
-                        ],
-                        onChanged: (v) {
-                          if (v != null) setSheet(() => scopeKey = v);
-                        },
-                      ),
-                      const SizedBox(height: 10),
-                      Row(
-                        children: [
-                          Expanded(
-                            child: DropdownButtonFormField<int>(
-                              initialValue: daysBefore,
-                              decoration: const InputDecoration(
-                                  labelText: 'Gün əvvəl (0 daxil)'),
-                              items: List.generate(
-                                31,
-                                (i) => DropdownMenuItem(
-                                  value: i,
-                                  child: Text('$i gün'),
-                                ),
-                              ),
-                              onChanged: (v) {
-                                if (v != null) setSheet(() => daysBefore = v);
-                              },
-                            ),
-                          ),
-                          const SizedBox(width: 10),
-                          Expanded(
-                            child: DropdownButtonFormField<int>(
-                              initialValue: hoursBefore,
-                              decoration: const InputDecoration(
-                                  labelText: 'Saat əvvəl'),
-                              items: List.generate(
-                                24,
-                                (i) => DropdownMenuItem(
-                                  value: i,
-                                  child: Text('$i saat'),
-                                ),
-                              ),
-                              onChanged: (v) {
-                                if (v != null) setSheet(() => hoursBefore = v);
-                              },
-                            ),
-                          ),
-                        ],
-                      ),
-                      const SizedBox(height: 12),
-                      SizedBox(
-                        width: double.infinity,
-                        child: ElevatedButton.icon(
-                          onPressed: () {
-                            final totalHours = daysBefore * 24 + hoursBefore;
-                            st.setPersonalShiftAlarm(
-                              scopeKey: scopeKey,
-                              totalHoursBefore: totalHours,
-                            );
-                            ScaffoldMessenger.of(context).showSnackBar(
-                              SnackBar(
-                                content: Text(
-                                  'Alarm quruldu: ${_formatAlarmOffset(totalHours)}',
-                                ),
-                              ),
-                            );
-                          },
-                          icon: const Icon(Icons.add_alarm_rounded, size: 18),
-                          label: const Text('Alarmı yadda saxla'),
-                          style: ElevatedButton.styleFrom(
-                            backgroundColor: AppColors.teal,
-                            minimumSize: const Size(0, 44),
                           ),
                         ),
-                      ),
-                      const SizedBox(height: 14),
-                      if (user.personalShiftAlarms.isNotEmpty) ...[
-                        const Text(
-                          'Qurulmuş şəxsi alarmlar:',
-                          style: TextStyle(
-                            fontSize: 13.5,
-                            fontWeight: FontWeight.w700,
-                          ),
+                        Switch(
+                          value: user.personalAlarmsEnabled,
+                          activeTrackColor: AppColors.teal,
+                          onChanged: (v) =>
+                              st.togglePersonalAlarmsEnabled(v),
                         ),
-                        const SizedBox(height: 6),
-                        ...user.personalShiftAlarms.entries.map((e) {
-                          final label = e.key == 'all'
-                              ? 'Bütün otaqlar'
-                              : (st.roomById(e.key)?.name ?? e.key);
-                          return Container(
-                            margin: const EdgeInsets.only(bottom: 6),
-                            padding: const EdgeInsets.symmetric(
-                                horizontal: 12, vertical: 8),
-                            decoration: BoxDecoration(
-                              color: context.cardBg,
-                              borderRadius: BorderRadius.circular(12),
-                              border: Border.all(color: context.softBorder),
-                            ),
-                            child: Row(
-                              children: [
-                                const Icon(Icons.notifications_active_outlined,
-                                    size: 18, color: AppColors.teal),
-                                const SizedBox(width: 8),
-                                Expanded(
-                                  child: Column(
-                                    crossAxisAlignment:
-                                        CrossAxisAlignment.start,
-                                    children: [
-                                      Text(
-                                        label,
-                                        style: const TextStyle(
-                                            fontWeight: FontWeight.w700,
-                                            fontSize: 13),
-                                      ),
-                                      Text(
-                                        _formatAlarmOffset(e.value),
-                                        style: TextStyle(
-                                            fontSize: 12,
-                                            color: context.mutedText),
-                                      ),
-                                    ],
-                                  ),
-                                ),
-                                IconButton(
-                                  icon: const Icon(Icons.delete_outline,
-                                      size: 19, color: AppColors.red),
-                                  onPressed: () =>
-                                      st.removePersonalShiftAlarm(e.key),
-                                ),
-                              ],
-                            ),
-                          );
-                        }),
                       ],
+                    ),
+                    Text(
+                      'Hər otaq üçün fərqli və ya eyni otaq üçün birdən çox müstəqil alarm (məs., həm 1 gün əvvəl, həm 5 saat əvvəl) əlavə edib idarə edə bilərsiniz.',
+                      style: TextStyle(fontSize: 12, color: context.mutedText),
+                    ),
+                    const SizedBox(height: 12),
+                    SizedBox(
+                      width: double.infinity,
+                      child: ElevatedButton.icon(
+                        onPressed: () =>
+                            _openAlarmEditorDialog(context, st),
+                        icon: const Icon(Icons.add_alarm_rounded, size: 18),
+                        label: const Text('Yeni alarm əlavə et'),
+                        style: ElevatedButton.styleFrom(
+                          backgroundColor: AppColors.teal,
+                          minimumSize: const Size(0, 44),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: 14),
+                    if (alarms.isEmpty)
+                      Container(
+                        width: double.infinity,
+                        padding: const EdgeInsets.all(14),
+                        decoration: BoxDecoration(
+                          color: context.cardBg,
+                          borderRadius: BorderRadius.circular(12),
+                          border: Border.all(color: context.softBorder),
+                        ),
+                        child: Text(
+                          'Hələ şəxsi alarm qurulmayıb. İstədiyiniz qədər alarm əlavə edə bilərsiniz.',
+                          textAlign: TextAlign.center,
+                          style: TextStyle(
+                            fontSize: 12.5,
+                            color: context.mutedText,
+                          ),
+                        ),
+                      )
+                    else ...[
+                      Text(
+                        'Qurulmuş şəxsi alarmlar (${alarms.length}):',
+                        style: const TextStyle(
+                          fontSize: 13.5,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                      const SizedBox(height: 8),
+                      ...alarms.map((alarm) {
+                        final scopeLabel = alarm.scopeKey == 'all'
+                            ? 'Bütün otaqlar'
+                            : (st.roomById(alarm.scopeKey)?.name ??
+                                alarm.scopeKey);
+                        return Container(
+                          margin: const EdgeInsets.only(bottom: 8),
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 10, vertical: 8),
+                          decoration: BoxDecoration(
+                            color: context.cardBg,
+                            borderRadius: BorderRadius.circular(12),
+                            border: Border.all(
+                              color: alarm.enabled
+                                  ? AppColors.teal.withValues(alpha: 0.45)
+                                  : context.softBorder,
+                            ),
+                          ),
+                          child: Row(
+                            children: [
+                              Switch(
+                                value: alarm.enabled,
+                                activeTrackColor: AppColors.teal,
+                                materialTapTargetSize:
+                                    MaterialTapTargetSize.shrinkWrap,
+                                onChanged: (v) =>
+                                    st.togglePersonalAlarm(alarm.id, v),
+                              ),
+                              const SizedBox(width: 4),
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Text(
+                                      alarm.label.isNotEmpty
+                                          ? '${alarm.label} • $scopeLabel'
+                                          : scopeLabel,
+                                      style: TextStyle(
+                                        fontWeight: FontWeight.w700,
+                                        fontSize: 13,
+                                        color: alarm.enabled
+                                            ? context.primaryText
+                                            : context.mutedText,
+                                      ),
+                                    ),
+                                    Text(
+                                      alarm.displayOffset,
+                                      style: TextStyle(
+                                        fontSize: 12,
+                                        color: context.mutedText,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                              IconButton(
+                                tooltip: 'Redaktə et',
+                                icon: const Icon(Icons.edit_outlined, size: 19),
+                                onPressed: () => _openAlarmEditorDialog(
+                                  context,
+                                  st,
+                                  editing: alarm,
+                                ),
+                              ),
+                              IconButton(
+                                tooltip: 'Sil',
+                                icon: const Icon(Icons.delete_outline,
+                                    size: 19, color: AppColors.red),
+                                onPressed: () =>
+                                    st.deletePersonalAlarm(alarm.id),
+                              ),
+                            ],
+                          ),
+                        );
+                      }),
                     ],
-                  ),
+                  ],
                 ),
               ),
             ),

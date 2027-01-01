@@ -672,8 +672,48 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
 
   // ---------------- GLOBAL USER & ROOM SEARCH ----------------
 
+  /// Returns users visible in default "İstifadəçilər" listings:
+  /// - Admins / Sub-Admins: ALL users (Admin authority preserved 100%).
+  /// - Regular users: ONLY users who share a room with them OR exchanged messages with them.
+  List<AppUser> visibleConnectedUsers() {
+    final me = currentUser;
+    final myId = _currentUserId;
+    if (me == null || myId == null) return const [];
+    if (hasAnyAdminAccess) {
+      return _users.where((u) => u.id != myId).toList()
+        ..sort((a, b) {
+          if (a.isOnline != b.isOnline) return a.isOnline ? -1 : 1;
+          return a.fullName.compareTo(b.fullName);
+        });
+    }
+    final connectedIds = <String>{};
+    for (final r in _rooms) {
+      if (r.memberIds.contains(myId)) {
+        connectedIds.addAll(r.memberIds);
+      }
+    }
+    for (final m in _directMessages) {
+      if (m.fromUserId == myId) connectedIds.add(m.toUserId);
+      if (m.toUserId == myId) connectedIds.add(m.fromUserId);
+    }
+    connectedIds.remove(myId);
+    return _users.where((u) {
+      if (!connectedIds.contains(u.id)) return false;
+      if (u.isBlocked) return false;
+      if (u.blockedUserIds.contains(myId)) return false;
+      return true;
+    }).toList()
+      ..sort((a, b) {
+        if (a.isOnline != b.isOnline) return a.isOnline ? -1 : 1;
+        return a.fullName.compareTo(b.fullName);
+      });
+  }
+
+  /// Profile search: when query is empty, respects visibleConnectedUsers();
+  /// when searching by name/username/specialty/department/facility, discovers matching registered profiles.
   List<AppUser> searchUsers(String query) {
     final q = query.trim().toLowerCase();
+    if (q.isEmpty) return visibleConnectedUsers();
     final me = currentUser;
     return _users.where((u) {
       if (u.id == _currentUserId) return false;
@@ -681,7 +721,6 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
       if (me != null && !isCurrentAdmin && u.blockedUserIds.contains(me.id)) {
         return false;
       }
-      if (q.isEmpty) return true;
       return u.fullName.toLowerCase().contains(q) ||
           u.username.toLowerCase().contains(q) ||
           u.specialty.toLowerCase().contains(q) ||
@@ -689,7 +728,6 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
           u.facility.toLowerCase().contains(q);
     }).toList()
       ..sort((a, b) {
-        // Show online users first for effortless discovery!
         if (a.isOnline != b.isOnline) return a.isOnline ? -1 : 1;
         return a.fullName.compareTo(b.fullName);
       });
@@ -1377,6 +1415,13 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
     _commit();
   }
 
+  /// Only the announcement author or Admin / Sub-Admin (with manageAnnouncements) can edit or delete.
+  bool canEditOrDeleteAnnouncement(Announcement ann) {
+    return ann.authorId == _currentUserId ||
+        isCurrentAdmin ||
+        canManageAnnouncements;
+  }
+
   void updateAnnouncement(
     String id, {
     required String title,
@@ -1389,6 +1434,7 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
     final idx = _announcements.indexWhere((a) => a.id == id);
     if (idx < 0) return;
     final current = _announcements[idx];
+    if (!canEditOrDeleteAnnouncement(current)) return;
     final nextPerm = isPermanent ?? current.isPermanent;
     final nextDur = nextPerm ? null : (durationDays ?? current.durationDays ?? 30).clamp(1, 31);
     final ann = current.copyWith(
@@ -1412,7 +1458,10 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
   }
 
   void deleteAnnouncement(String id) {
-    _announcements.removeWhere((a) => a.id == id);
+    final idx = _announcements.indexWhere((a) => a.id == id);
+    if (idx < 0) return;
+    if (!canEditOrDeleteAnnouncement(_announcements[idx])) return;
+    _announcements.removeAt(idx);
     _syncRemote('delete_doc', {'collection': 'announcements', 'id': id});
     _commit();
   }
@@ -2565,9 +2614,83 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
     if (idx < 0) return;
     final nextMap = Map<String, int>.from(u.personalShiftAlarms)
       ..remove(scopeKey);
-    _users[idx] = u.copyWith(personalShiftAlarms: nextMap);
+    final nextList = u.personalAlarms
+        .where((a) => a.scopeKey != scopeKey)
+        .toList();
+    _users[idx] = u.copyWith(
+      personalShiftAlarms: nextMap,
+      personalAlarms: nextList,
+    );
     _commit();
-    _api.patch('/api/me', {'personalShiftAlarms': nextMap});
+    _api.patch('/api/me', {
+      'personalShiftAlarms': nextMap,
+      'personalAlarms': nextList.map((e) => e.toJson()).toList(),
+    });
+    LocalNotificationService.instance.syncScheduledShiftReminders(
+      userId: u.id,
+      rooms: _rooms,
+      assignments: _assignments,
+      currentUser: _users[idx],
+    );
+  }
+
+  void upsertPersonalAlarm(PersonalShiftAlarm alarm) {
+    final u = currentUser;
+    if (u == null) return;
+    final idx = _users.indexWhere((x) => x.id == u.id);
+    if (idx < 0) return;
+    final nextList = List<PersonalShiftAlarm>.from(u.personalAlarms);
+    final ai = nextList.indexWhere((x) => x.id == alarm.id);
+    if (ai >= 0) {
+      nextList[ai] = alarm;
+    } else {
+      nextList.add(alarm);
+    }
+    _users[idx] = u.copyWith(personalAlarms: nextList);
+    _commit();
+    _api.patch('/api/me', {
+      'personalAlarms': nextList.map((e) => e.toJson()).toList(),
+    });
+    LocalNotificationService.instance.syncScheduledShiftReminders(
+      userId: u.id,
+      rooms: _rooms,
+      assignments: _assignments,
+      currentUser: _users[idx],
+    );
+  }
+
+  void togglePersonalAlarm(String alarmId, bool enabled) {
+    final u = currentUser;
+    if (u == null) return;
+    final idx = _users.indexWhere((x) => x.id == u.id);
+    if (idx < 0) return;
+    final nextList = u.personalAlarms
+        .map((a) => a.id == alarmId ? a.copyWith(enabled: enabled) : a)
+        .toList();
+    _users[idx] = u.copyWith(personalAlarms: nextList);
+    _commit();
+    _api.patch('/api/me', {
+      'personalAlarms': nextList.map((e) => e.toJson()).toList(),
+    });
+    LocalNotificationService.instance.syncScheduledShiftReminders(
+      userId: u.id,
+      rooms: _rooms,
+      assignments: _assignments,
+      currentUser: _users[idx],
+    );
+  }
+
+  void deletePersonalAlarm(String alarmId) {
+    final u = currentUser;
+    if (u == null) return;
+    final idx = _users.indexWhere((x) => x.id == u.id);
+    if (idx < 0) return;
+    final nextList = u.personalAlarms.where((a) => a.id != alarmId).toList();
+    _users[idx] = u.copyWith(personalAlarms: nextList);
+    _commit();
+    _api.patch('/api/me', {
+      'personalAlarms': nextList.map((e) => e.toJson()).toList(),
+    });
     LocalNotificationService.instance.syncScheduledShiftReminders(
       userId: u.id,
       rooms: _rooms,

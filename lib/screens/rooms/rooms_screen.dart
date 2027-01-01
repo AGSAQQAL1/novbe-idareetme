@@ -232,6 +232,16 @@ class _RoomsScreenState extends State<RoomsScreen> {
               ],
             ),
           ),
+          if (_showUsersTab &&
+              query.trim().isEmpty &&
+              !state.hasAnyAdminAccess)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 0, 16, 6),
+              child: Text(
+                'Yalnız sizinlə eyni otaqda olmuş və ya mesajlaşdığınız şəxslər göstərilir. Digər istifadəçiləri axtarışla tapa bilərsiniz.',
+                style: TextStyle(fontSize: 11.5, color: context.mutedText),
+              ),
+            ),
           Expanded(
             child: _showUsersTab
                 ? _buildUsersList(context, state, users)

@@ -612,8 +612,7 @@ class _AnnouncementsHubScreenState extends State<AnnouncementsHubScreen> {
                     separatorBuilder: (_, _) => const SizedBox(height: 10),
                     itemBuilder: (_, idx) {
                       final ann = filtered[idx];
-                      final canEdit = ann.authorId == state.currentUserId ||
-                          state.isCurrentAdmin;
+                      final canEdit = state.canEditOrDeleteAnnouncement(ann);
                       return _HubAnnouncementCard(
                         ann: ann,
                         canEdit: canEdit,

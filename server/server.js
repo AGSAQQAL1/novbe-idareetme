@@ -412,7 +412,7 @@ app.patch('/api/me', requireAuth, async (req, res) => {
   const allowed = [
     'firstName', 'lastName', 'phone', 'specialty', 'facility', 'department',
     'avatarId', 'profileImageBase64', 'messagePrivacy', 'blockedUserIds',
-    'roomColorOverrides', 'personalShiftAlarms', 'personalAlarmsEnabled',
+    'roomColorOverrides', 'personalShiftAlarms', 'personalAlarms', 'personalAlarmsEnabled',
   ];
   const patch = {};
   for (const k of allowed) {
@@ -769,6 +769,25 @@ app.post('/api/sync/batch', requireAuth, async (req, res) => {
         if (!allowed.includes(collection) || !id) {
           return res.status(400).json({ error: 'Yanlış əməliyyat.' });
         }
+        if (collection === 'announcements') {
+          const ref = db.collection('announcements').doc(String(id));
+          const existingSnap = await ref.get();
+          if (existingSnap.exists) {
+            const ex = existingSnap.data() || {};
+            const isAuthorOrAdmin = ex.authorId === me.id || hasSubPerm(me, 'manageAnnouncements');
+            const contentChanged =
+              (data.title !== undefined && data.title !== ex.title) ||
+              (data.body !== undefined && data.body !== ex.body) ||
+              (data.durationDays !== undefined && data.durationDays !== ex.durationDays) ||
+              (data.isPermanent !== undefined && data.isPermanent !== ex.isPermanent) ||
+              (data.audienceMode !== undefined && data.audienceMode !== ex.audienceMode);
+            if (contentChanged && !isAuthorOrAdmin) {
+              return res.status(403).json({
+                error: 'Elanı yalnız onu paylaşan istifadəçi və ya admin redaktə edə bilər.',
+              });
+            }
+          }
+        }
         await db.collection(collection).doc(String(id)).set(data, { merge: true });
         break;
       }
@@ -777,6 +796,19 @@ app.post('/api/sync/batch', requireAuth, async (req, res) => {
         const allowed = ['announcements', 'assignments', 'configs'];
         if (!allowed.includes(collection) || !id) {
           return res.status(400).json({ error: 'Yanlış əməliyyat.' });
+        }
+        if (collection === 'announcements') {
+          const ref = db.collection('announcements').doc(String(id));
+          const existingSnap = await ref.get();
+          if (existingSnap.exists) {
+            const ex = existingSnap.data() || {};
+            const isAuthorOrAdmin = ex.authorId === me.id || hasSubPerm(me, 'manageAnnouncements');
+            if (!isAuthorOrAdmin) {
+              return res.status(403).json({
+                error: 'Elanı yalnız onu paylaşan istifadəçi və ya admin silə bilər.',
+              });
+            }
+          }
         }
         await db.collection(collection).doc(String(id)).delete();
         break;

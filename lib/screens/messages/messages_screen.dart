@@ -25,66 +25,112 @@ class _MessagesScreenState extends State<MessagesScreen> {
 
   void _startNewChatSheet(BuildContext context) {
     final state = context.read<AppState>();
-    final users = state.searchUsers('');
+    final pickerCtrl = TextEditingController();
     showModalBottomSheet(
       context: context,
       isScrollControlled: true,
-      builder: (ctx) => SafeArea(
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(18, 16, 18, 24),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              const Text(
-                'Yeni şəxsi mesaj',
-                style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800),
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setSheet) {
+          final q = pickerCtrl.text.trim();
+          final users = q.isEmpty
+              ? state.visibleConnectedUsers()
+              : state.searchUsers(q);
+          return SafeArea(
+            child: Padding(
+              padding: EdgeInsets.fromLTRB(
+                18,
+                16,
+                18,
+                MediaQuery.of(ctx).viewInsets.bottom + 24,
               ),
-              const SizedBox(height: 12),
-              Flexible(
-                child: ListView.builder(
-                  shrinkWrap: true,
-                  itemCount: users.length,
-                  itemBuilder: (_, idx) {
-                    final u = users[idx];
-                    final blockReason = state.canMessageUser(u.id);
-                    return ListTile(
-                      leading: AvatarBadge(
-                        initials: u.initials,
-                        size: 42,
-                        avatar: state.avatarById(u.avatarId),
-                        imageBase64: u.profileImageBase64,
-                        isOnline: u.isOnline,
-                      ),
-                      title: Text(u.fullName,
-                          style: const TextStyle(fontWeight: FontWeight.w700)),
-                      subtitle: Text(
-                        blockReason ?? '${u.specialty} • ${u.facility}',
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                          fontSize: 12,
-                          color: blockReason != null
-                              ? AppColors.red
-                              : context.mutedText,
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Text(
+                    'Yeni şəxsi mesaj',
+                    style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800),
+                  ),
+                  const SizedBox(height: 10),
+                  TextField(
+                    controller: pickerCtrl,
+                    onChanged: (_) => setSheet(() {}),
+                    decoration: const InputDecoration(
+                      prefixIcon: Icon(Icons.search_rounded),
+                      hintText: 'Ad, soyad və ya ixtisas üzrə axtar...',
+                    ),
+                  ),
+                  if (q.isEmpty && !state.hasAnyAdminAccess) ...[
+                    const SizedBox(height: 6),
+                    Text(
+                      'Yalnız ortaq otaq və ya mesajlaşdığınız şəxslər göstərilir. Digərlərini axtarışla tapın.',
+                      style: TextStyle(fontSize: 11.5, color: context.mutedText),
+                    ),
+                  ],
+                  const SizedBox(height: 10),
+                  if (users.isEmpty)
+                    Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 20),
+                      child: Center(
+                        child: Text(
+                          q.isEmpty
+                              ? 'Hələ əlaqəli istifadəçi yoxdur. Digər istifadəçiləri axtarışla tapa bilərsiniz.'
+                              : 'Axtarışa uyğun istifadəçi tapılmadı.',
+                          textAlign: TextAlign.center,
+                          style: TextStyle(
+                              fontSize: 12.5, color: context.mutedText),
                         ),
                       ),
-                      trailing: const Icon(Icons.chevron_right_rounded),
-                      onTap: () {
-                        Navigator.pop(ctx);
-                        Navigator.of(context).push(
-                          MaterialPageRoute(
-                            builder: (_) => ChatScreen(otherUserId: u.id),
-                          ),
-                        );
-                      },
-                    );
-                  },
-                ),
+                    )
+                  else
+                    Flexible(
+                      child: ListView.builder(
+                        shrinkWrap: true,
+                        itemCount: users.length,
+                        itemBuilder: (_, idx) {
+                          final u = users[idx];
+                          final blockReason = state.canMessageUser(u.id);
+                          return ListTile(
+                            leading: AvatarBadge(
+                              initials: u.initials,
+                              size: 42,
+                              avatar: state.avatarById(u.avatarId),
+                              imageBase64: u.profileImageBase64,
+                              isOnline: u.isOnline,
+                            ),
+                            title: Text(u.fullName,
+                                style: const TextStyle(
+                                    fontWeight: FontWeight.w700)),
+                            subtitle: Text(
+                              blockReason ?? '${u.specialty} • ${u.facility}',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                fontSize: 12,
+                                color: blockReason != null
+                                    ? AppColors.red
+                                    : context.mutedText,
+                              ),
+                            ),
+                            trailing: const Icon(Icons.chevron_right_rounded),
+                            onTap: () {
+                              Navigator.pop(ctx);
+                              Navigator.of(context).push(
+                                MaterialPageRoute(
+                                  builder: (_) =>
+                                      ChatScreen(otherUserId: u.id),
+                                ),
+                              );
+                            },
+                          );
+                        },
+                      ),
+                    ),
+                ],
               ),
-            ],
-          ),
-        ),
+            ),
+          );
+        },
       ),
     );
   }

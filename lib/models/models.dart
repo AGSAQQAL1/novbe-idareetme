@@ -184,6 +184,71 @@ class MedicalAvatar {
       );
 }
 
+/// Individual customizable shift preparation alarm owned by a participant.
+/// Supports multiple independent alarms for `'all'` rooms OR the same specific room.
+class PersonalShiftAlarm {
+  final String id;
+  final String scopeKey; // 'all' or specific roomId
+  final int daysBefore; // 0..30
+  final int hoursBefore; // 0..23
+  final String label;
+  final bool enabled;
+
+  const PersonalShiftAlarm({
+    required this.id,
+    required this.scopeKey,
+    this.daysBefore = 0,
+    this.hoursBefore = 5,
+    this.label = '',
+    this.enabled = true,
+  });
+
+  int get totalHoursBefore => daysBefore * 24 + hoursBefore;
+
+  String get displayOffset {
+    if (daysBefore == 0 && hoursBefore == 0) return 'Növbə başlayan anda';
+    final parts = <String>[];
+    if (daysBefore > 0) parts.add('$daysBefore gün');
+    if (hoursBefore > 0) parts.add('$hoursBefore saat');
+    return '${parts.join(' ')} əvvəl';
+  }
+
+  PersonalShiftAlarm copyWith({
+    String? scopeKey,
+    int? daysBefore,
+    int? hoursBefore,
+    String? label,
+    bool? enabled,
+  }) =>
+      PersonalShiftAlarm(
+        id: id,
+        scopeKey: scopeKey ?? this.scopeKey,
+        daysBefore: daysBefore ?? this.daysBefore,
+        hoursBefore: hoursBefore ?? this.hoursBefore,
+        label: label ?? this.label,
+        enabled: enabled ?? this.enabled,
+      );
+
+  Map<String, dynamic> toJson() => {
+        'id': id,
+        'scopeKey': scopeKey,
+        'daysBefore': daysBefore,
+        'hoursBefore': hoursBefore,
+        'label': label,
+        'enabled': enabled,
+      };
+
+  factory PersonalShiftAlarm.fromJson(Map<String, dynamic> j) =>
+      PersonalShiftAlarm(
+        id: j['id'] as String? ?? 'pa_${DateTime.now().millisecondsSinceEpoch}',
+        scopeKey: j['scopeKey'] as String? ?? 'all',
+        daysBefore: (j['daysBefore'] as num?)?.toInt() ?? 0,
+        hoursBefore: (j['hoursBefore'] as num?)?.toInt() ?? 5,
+        label: j['label'] as String? ?? '',
+        enabled: j['enabled'] as bool? ?? true,
+      );
+}
+
 class AppUser {
   final String id;
   final String firstName;
@@ -207,7 +272,8 @@ class AppUser {
   final bool isOnline;
   final DateTime? lastSeen;
   final Map<String, int> roomColorOverrides;
-  final Map<String, int> personalShiftAlarms; // key: 'all' or roomId -> total hoursBefore
+  final Map<String, int> personalShiftAlarms; // legacy single-alarm map kept for compatibility
+  final List<PersonalShiftAlarm> personalAlarms; // multiple independent alarms per room
   final bool personalAlarmsEnabled;
   final DateTime createdAt;
 
@@ -235,6 +301,7 @@ class AppUser {
     this.lastSeen,
     this.roomColorOverrides = const {},
     this.personalShiftAlarms = const {},
+    this.personalAlarms = const [],
     this.personalAlarmsEnabled = true,
     required this.createdAt,
   });
@@ -275,6 +342,7 @@ class AppUser {
     DateTime? lastSeen,
     Map<String, int>? roomColorOverrides,
     Map<String, int>? personalShiftAlarms,
+    List<PersonalShiftAlarm>? personalAlarms,
     bool? personalAlarmsEnabled,
   }) {
     return AppUser(
@@ -303,6 +371,7 @@ class AppUser {
       lastSeen: lastSeen ?? this.lastSeen,
       roomColorOverrides: roomColorOverrides ?? this.roomColorOverrides,
       personalShiftAlarms: personalShiftAlarms ?? this.personalShiftAlarms,
+      personalAlarms: personalAlarms ?? this.personalAlarms,
       personalAlarmsEnabled:
           personalAlarmsEnabled ?? this.personalAlarmsEnabled,
       createdAt: createdAt,
@@ -333,45 +402,69 @@ class AppUser {
         'lastSeen': lastSeen?.toIso8601String(),
         'roomColorOverrides': roomColorOverrides,
         'personalShiftAlarms': personalShiftAlarms,
+        'personalAlarms': personalAlarms.map((e) => e.toJson()).toList(),
         'personalAlarmsEnabled': personalAlarmsEnabled,
         'createdAt': createdAt.toIso8601String(),
       };
 
-  factory AppUser.fromJson(Map<String, dynamic> j) => AppUser(
-        id: j['id'] as String,
-        firstName: j['firstName'] as String? ?? '',
-        lastName: j['lastName'] as String? ?? '',
-        username: j['username'] as String? ?? '',
-        email: j['email'] as String? ?? '',
-        emailVerified: j['emailVerified'] as bool? ?? false,
-        phone: j['phone'] as String? ?? '',
-        specialty: j['specialty'] as String? ?? '',
-        facility: j['facility'] as String? ?? '',
-        department: j['department'] as String? ?? '',
-        avatarId: j['avatarId'] as String?,
-        profileImageBase64: j['profileImageBase64'] as String?,
-        passwordHash: j['passwordHash'] as String? ?? '',
-        isBlocked: j['isBlocked'] as bool? ?? false,
-        isAdmin: j['isAdmin'] as bool? ?? false,
-        isSubAdmin: j['isSubAdmin'] as bool? ?? false,
-        subAdminPermissions: SubAdminPermissions.fromJson(
-          j['subAdminPermissions'] as Map<String, dynamic>?,
-        ),
-        messagePrivacy:
-            MessagePrivacyX.fromString(j['messagePrivacy'] as String?),
-        blockedUserIds: List<String>.from(j['blockedUserIds'] as List? ?? []),
-        isOnline: j['isOnline'] as bool? ?? false,
-        lastSeen: j['lastSeen'] != null
-            ? DateTime.tryParse(j['lastSeen'] as String)
-            : null,
-        roomColorOverrides: (j['roomColorOverrides'] as Map? ?? {})
-            .map((k, v) => MapEntry(k.toString(), (v as num).toInt())),
-        personalShiftAlarms: (j['personalShiftAlarms'] as Map? ?? {})
-            .map((k, v) => MapEntry(k.toString(), (v as num).toInt())),
-        personalAlarmsEnabled: j['personalAlarmsEnabled'] as bool? ?? true,
-        createdAt:
-            DateTime.tryParse(j['createdAt'] as String? ?? '') ?? DateTime.now(),
-      );
+  factory AppUser.fromJson(Map<String, dynamic> j) {
+    final legacyMap = (j['personalShiftAlarms'] as Map? ?? {})
+        .map((k, v) => MapEntry(k.toString(), (v as num).toInt()));
+    List<PersonalShiftAlarm> alarms;
+    if (j['personalAlarms'] is List) {
+      alarms = (j['personalAlarms'] as List)
+          .whereType<Map>()
+          .map((e) => PersonalShiftAlarm.fromJson(Map<String, dynamic>.from(e)))
+          .toList();
+    } else if (legacyMap.isNotEmpty) {
+      alarms = legacyMap.entries
+          .map((e) => PersonalShiftAlarm(
+                id: 'pa_legacy_${e.key}',
+                scopeKey: e.key,
+                daysBefore: e.value ~/ 24,
+                hoursBefore: e.value % 24,
+                enabled: true,
+              ))
+          .toList();
+    } else {
+      alarms = const [];
+    }
+    return AppUser(
+      id: j['id'] as String,
+      firstName: j['firstName'] as String? ?? '',
+      lastName: j['lastName'] as String? ?? '',
+      username: j['username'] as String? ?? '',
+      email: j['email'] as String? ?? '',
+      emailVerified: j['emailVerified'] as bool? ?? false,
+      phone: j['phone'] as String? ?? '',
+      specialty: j['specialty'] as String? ?? '',
+      facility: j['facility'] as String? ?? '',
+      department: j['department'] as String? ?? '',
+      avatarId: j['avatarId'] as String?,
+      profileImageBase64: j['profileImageBase64'] as String?,
+      passwordHash: j['passwordHash'] as String? ?? '',
+      isBlocked: j['isBlocked'] as bool? ?? false,
+      isAdmin: j['isAdmin'] as bool? ?? false,
+      isSubAdmin: j['isSubAdmin'] as bool? ?? false,
+      subAdminPermissions: SubAdminPermissions.fromJson(
+        j['subAdminPermissions'] as Map<String, dynamic>?,
+      ),
+      messagePrivacy:
+          MessagePrivacyX.fromString(j['messagePrivacy'] as String?),
+      blockedUserIds: List<String>.from(j['blockedUserIds'] as List? ?? []),
+      isOnline: j['isOnline'] as bool? ?? false,
+      lastSeen: j['lastSeen'] != null
+          ? DateTime.tryParse(j['lastSeen'] as String)
+          : null,
+      roomColorOverrides: (j['roomColorOverrides'] as Map? ?? {})
+          .map((k, v) => MapEntry(k.toString(), (v as num).toInt())),
+      personalShiftAlarms: legacyMap,
+      personalAlarms: alarms,
+      personalAlarmsEnabled: j['personalAlarmsEnabled'] as bool? ?? true,
+      createdAt:
+          DateTime.tryParse(j['createdAt'] as String? ?? '') ?? DateTime.now(),
+    );
+  }
 }
 
 /// Individual reminder rule exclusively managed by the room owner.

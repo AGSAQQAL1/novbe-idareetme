@@ -14,11 +14,13 @@ import 'shift_reminder_tracker_screen.dart';
 class RoomDetailScreen extends StatefulWidget {
   final String roomId;
   final bool isInvisibleAdmin;
+  final int initialTab;
 
   const RoomDetailScreen({
     super.key,
     required this.roomId,
     this.isInvisibleAdmin = false,
+    this.initialTab = 0,
   });
 
   @override
@@ -34,7 +36,11 @@ class _RoomDetailScreenState extends State<RoomDetailScreen>
   @override
   void initState() {
     super.initState();
-    _tabs = TabController(length: 3, vsync: this);
+    _tabs = TabController(
+      length: 3,
+      vsync: this,
+      initialIndex: widget.initialTab.clamp(0, 2),
+    );
     final next = DateTime(DateTime.now().year, DateTime.now().month + 1, 1);
     _year = next.year;
     _month = next.month;
@@ -962,24 +968,40 @@ class _AnnouncementCardState extends State<_AnnouncementCard> {
                   child: Icon(Icons.push_pin_rounded,
                       size: 18, color: AppColors.amber),
                 ),
-              if (widget.canManage)
-                PopupMenuButton<String>(
-                  onSelected: (v) {
-                    if (v == 'pin') state.togglePinAnnouncement(ann.id);
-                    if (v == 'edit') widget.onEdit();
-                    if (v == 'delete') state.deleteAnnouncement(ann.id);
+              if (widget.canManage || state.canEditOrDeleteAnnouncement(ann))
+                Builder(
+                  builder: (_) {
+                    final canEditDel = state.canEditOrDeleteAnnouncement(ann);
+                    return PopupMenuButton<String>(
+                      onSelected: (v) {
+                        if (v == 'pin') state.togglePinAnnouncement(ann.id);
+                        if (v == 'edit') widget.onEdit();
+                        if (v == 'delete') state.deleteAnnouncement(ann.id);
+                      },
+                      itemBuilder: (_) => [
+                        if (widget.canManage)
+                          PopupMenuItem(
+                            value: 'pin',
+                            child: Text(
+                              ann.isPinned ? 'Bərkitməni aç' : 'Başa bərkid',
+                            ),
+                          ),
+                        if (canEditDel)
+                          const PopupMenuItem(
+                            value: 'edit',
+                            child: Text('Redaktə et'),
+                          ),
+                        if (canEditDel)
+                          const PopupMenuItem(
+                            value: 'delete',
+                            child: Text(
+                              'Sil',
+                              style: TextStyle(color: AppColors.red),
+                            ),
+                          ),
+                      ],
+                    );
                   },
-                  itemBuilder: (_) => [
-                    PopupMenuItem(
-                      value: 'pin',
-                      child: Text(ann.isPinned ? 'Bərkitməni aç' : 'Başa bərkid'),
-                    ),
-                    const PopupMenuItem(value: 'edit', child: Text('Redaktə et')),
-                    const PopupMenuItem(
-                      value: 'delete',
-                      child: Text('Sil', style: TextStyle(color: AppColors.red)),
-                    ),
-                  ],
                 ),
             ],
           ),
@@ -1594,7 +1616,7 @@ class _ScheduleTab extends StatelessWidget {
                 Text(
                   myAvail.isConfirmed
                       ? 'Seçiminiz təsdiqlənib və otaq sahibinə göndərilib. Cədvəl dərc olunana qədər geri götürüb redaktə edə bilərsiniz.'
-                      : '1-ci toxunuş: yaşıl (Gəlirəm), 2-ci toxunuş: qırmızı (Gələ bilmirəm), 3-cü toxunuş: boş vəziyyət. Şənbə açıq sarı, Bazar tünd sarı çərçivəlidir.',
+                      : '1-ci toxunuş: "bu gün növbəyə çıxa bilirəm" (yaşıl) • 2-ci toxunuş: "bu gün növbəyə çıxa bilmirəm" (qırmızı) • 3-cü toxunuş: seçim ləğv edilir (boş).',
                   style: TextStyle(fontSize: 12, color: context.mutedText),
                 ),
                 const SizedBox(height: 10),
@@ -1682,6 +1704,11 @@ class _ScheduleTab extends StatelessWidget {
                       onTap: !canEditMyAvail
                           ? null
                           : () {
+                              final nextLabel = status == null
+                                  ? 'bu gün növbəyə çıxa bilirəm'
+                                  : status == true
+                                      ? 'bu gün növbəyə çıxa bilmirəm'
+                                      : 'seçim ləğv edildi (boş vəziyyət)';
                               state.cycleDayAvailability(
                                 roomId: room.id,
                                 userId: uid,
@@ -1689,6 +1716,17 @@ class _ScheduleTab extends StatelessWidget {
                                 month: month,
                                 day: day,
                               );
+                              ScaffoldMessenger.of(context)
+                                ..clearSnackBars()
+                                ..showSnackBar(
+                                  SnackBar(
+                                    duration:
+                                        const Duration(milliseconds: 1100),
+                                    content: Text(
+                                      '$day ${AzDates.shortMonths[month - 1]}: $nextLabel',
+                                    ),
+                                  ),
+                                );
                             },
                       child: Opacity(
                         opacity: canEditMyAvail ? 1 : 0.72,
@@ -2956,57 +2994,94 @@ class _MembersTab extends StatelessWidget {
 
   void _inviteSheet(BuildContext context) {
     final state = context.read<AppState>();
-    final candidates =
-        state.allUsers.where((u) => !room.memberIds.contains(u.id)).toList();
+    final searchCtrl = TextEditingController();
 
     showModalBottomSheet(
       context: context,
-      builder: (ctx) => Padding(
-        padding: const EdgeInsets.all(18),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            const Text(
-              'Otağa dəvət et (şifrəsiz birbaşa giriş)',
-              style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
-            ),
-            const SizedBox(height: 12),
-            if (candidates.isEmpty)
-              const Padding(
-                padding: EdgeInsets.all(16),
-                child: Text('Dəvət ediləcək başqa istifadəçi yoxdur.'),
-              )
-            else
-              Flexible(
-                child: ListView(
-                  shrinkWrap: true,
-                  children: candidates.map((u) {
-                    return ListTile(
-                      leading: AvatarBadge(
-                        initials: u.initials,
-                        size: 34,
-                        avatar: state.avatarById(u.avatarId),
-                      ),
-                      title: Text(u.fullName),
-                      subtitle: Text(u.specialty),
-                      trailing: TextButton(
-                        onPressed: () {
-                          final err = state.sendInvite(
-                            roomId: room.id,
-                            toUserId: u.id,
-                          );
-                          Navigator.pop(ctx);
-                          onToast(err ?? '${u.fullName} dəvət edildi.');
-                        },
-                        child: const Text('Dəvət et'),
-                      ),
-                    );
-                  }).toList(),
-                ),
+      isScrollControlled: true,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setSheet) {
+          final q = searchCtrl.text.trim();
+          final source = q.isEmpty
+              ? state.visibleConnectedUsers()
+              : state.searchUsers(q);
+          final candidates = source
+              .where((u) => !room.memberIds.contains(u.id))
+              .toList();
+          return SafeArea(
+            child: Padding(
+              padding: EdgeInsets.fromLTRB(
+                18,
+                18,
+                18,
+                MediaQuery.of(ctx).viewInsets.bottom + 20,
               ),
-          ],
-        ),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Text(
+                    'Otağa dəvət et (şifrəsiz birbaşa giriş)',
+                    style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
+                  ),
+                  const SizedBox(height: 10),
+                  TextField(
+                    controller: searchCtrl,
+                    onChanged: (_) => setSheet(() {}),
+                    decoration: const InputDecoration(
+                      prefixIcon: Icon(Icons.search_rounded),
+                      hintText: 'Ad, soyad və ya ixtisas axtar...',
+                    ),
+                  ),
+                  if (q.isEmpty && !state.hasAnyAdminAccess) ...[
+                    const SizedBox(height: 6),
+                    Text(
+                      'Yalnız ortaq otaq və ya mesajlaşdığınız şəxslər göstərilir. Digərlərini axtarışla tapıb dəvət edə bilərsiniz.',
+                      style: TextStyle(fontSize: 11.5, color: context.mutedText),
+                    ),
+                  ],
+                  const SizedBox(height: 10),
+                  if (candidates.isEmpty)
+                    const Padding(
+                      padding: EdgeInsets.all(16),
+                      child: Text(
+                        'Dəvət ediləcək istifadəçi tapılmadı.',
+                        textAlign: TextAlign.center,
+                      ),
+                    )
+                  else
+                    Flexible(
+                      child: ListView(
+                        shrinkWrap: true,
+                        children: candidates.map((u) {
+                          return ListTile(
+                            leading: AvatarBadge(
+                              initials: u.initials,
+                              size: 34,
+                              avatar: state.avatarById(u.avatarId),
+                            ),
+                            title: Text(u.fullName),
+                            subtitle: Text(u.specialty),
+                            trailing: TextButton(
+                              onPressed: () {
+                                final err = state.sendInvite(
+                                  roomId: room.id,
+                                  toUserId: u.id,
+                                );
+                                Navigator.pop(ctx);
+                                onToast(err ?? '${u.fullName} dəvət edildi.');
+                              },
+                              child: const Text('Dəvət et'),
+                            ),
+                          );
+                        }).toList(),
+                      ),
+                    ),
+                ],
+              ),
+            ),
+          );
+        },
       ),
     );
   }

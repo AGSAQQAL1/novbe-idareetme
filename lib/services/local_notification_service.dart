@@ -166,22 +166,25 @@ class LocalNotificationService {
           );
         }
 
-        // 2) Participant's personal alarm (per-room override OR 'all')
+        // 2) Participant's MULTIPLE independent personal alarms (for 'all' or specific roomId)
         if (currentUser != null && currentUser.personalAlarmsEnabled) {
-          final personalHours = currentUser.personalShiftAlarms[room.id] ??
-              currentUser.personalShiftAlarms['all'];
-          if (personalHours != null && personalHours >= 0) {
-            final trigger = shiftStart.subtract(Duration(hours: personalHours));
-            if (trigger.isAfter(now)) {
-              final notifId = '${a.id}_pa'.hashCode & 0x3FFFFFFF;
-              await _scheduleOne(
-                id: notifId,
-                title: 'Şəxsi alarm: ${room.name}',
-                body:
-                    '$dateStr • ${a.shiftKind.label} (${a.startTime}-${a.endTime}) növbənizə az qaldı.',
-                when: trigger,
-              );
-            }
+          for (final alarm in currentUser.personalAlarms) {
+            if (!alarm.enabled) continue;
+            if (alarm.scopeKey != 'all' && alarm.scopeKey != room.id) continue;
+            final trigger = shiftStart.subtract(
+              Duration(hours: alarm.totalHoursBefore),
+            );
+            if (!trigger.isAfter(now)) continue;
+            final notifId = '${a.id}_pa_${alarm.id}'.hashCode & 0x3FFFFFFF;
+            final alarmLabel =
+                alarm.label.isNotEmpty ? ' (${alarm.label})' : '';
+            await _scheduleOne(
+              id: notifId,
+              title: 'Şəxsi alarm$alarmLabel: ${room.name}',
+              body:
+                  '$dateStr • ${a.shiftKind.label} (${a.startTime}-${a.endTime}) növbənizə ${alarm.displayOffset}.',
+              when: trigger,
+            );
           }
         }
       }

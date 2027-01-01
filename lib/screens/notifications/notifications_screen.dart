@@ -5,9 +5,11 @@ import '../../core/theme.dart';
 import '../../models/models.dart';
 import '../../state/app_state.dart';
 import '../../widgets/common_widgets.dart';
+import '../home/announcements_hub_screen.dart';
 import '../messages/chat_screen.dart';
 import '../rooms/room_detail_screen.dart';
 import '../rooms/shift_reminder_tracker_screen.dart';
+import '../schedule/my_shifts_screen.dart';
 
 class NotificationsScreen extends StatefulWidget {
   const NotificationsScreen({super.key});
@@ -213,17 +215,7 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
                             n,
                             InkWell(
                               borderRadius: BorderRadius.circular(16),
-                              onTap: () {
-                                state.markNotificationRead(n.id);
-                                if (n.roomId != null) {
-                                  Navigator.of(context).push(
-                                    MaterialPageRoute(
-                                      builder: (_) =>
-                                          RoomDetailScreen(roomId: n.roomId!),
-                                    ),
-                                  );
-                                }
-                              },
+                              onTap: () => _openNotificationTarget(state, n),
                               child: Container(
                                 width: double.infinity,
                                 padding: const EdgeInsets.all(14),
@@ -441,6 +433,18 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
                   bgColor: AppColors.redSoft,
                   textColor: AppColors.red,
                 ),
+                const Spacer(),
+                if (n.roomId != null)
+                  TextButton.icon(
+                    style: TextButton.styleFrom(
+                      visualDensity: VisualDensity.compact,
+                      padding: const EdgeInsets.symmetric(horizontal: 6),
+                    ),
+                    onPressed: () => _openNotificationTarget(state, n),
+                    icon: const Icon(Icons.open_in_new_rounded, size: 15),
+                    label: const Text('Otağa keç',
+                        style: TextStyle(fontSize: 12)),
+                  ),
               ],
             ),
             if (isExpanded) ...[
@@ -673,6 +677,110 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
     );
   }
 
+  void _openNotificationTarget(AppState state, AppNotification n) {
+    state.markNotificationRead(n.id);
+    switch (n.type) {
+      case NotificationType.directMessage:
+        if (n.relatedId != null) {
+          Navigator.of(context).push(
+            MaterialPageRoute(
+              builder: (_) => ChatScreen(otherUserId: n.relatedId!),
+            ),
+          );
+        }
+        return;
+      case NotificationType.shiftReminderOwnerAlert:
+        if (n.roomId != null) {
+          final room = state.roomById(n.roomId!);
+          final isOwner =
+              room != null &&
+              (room.ownerId == state.currentUserId || state.isCurrentAdmin);
+          Navigator.of(context).push(
+            MaterialPageRoute(
+              builder: (_) => isOwner
+                  ? ShiftReminderTrackerScreen(roomId: n.roomId!)
+                  : RoomDetailScreen(roomId: n.roomId!, initialTab: 1),
+            ),
+          );
+        }
+        return;
+      case NotificationType.conflict:
+        Navigator.of(context).push(
+          MaterialPageRoute(builder: (_) => const MyShiftsScreen()),
+        );
+        return;
+      case NotificationType.shiftReminder:
+      case NotificationType.shiftReplacementOffer:
+      case NotificationType.scheduleChange:
+      case NotificationType.monthlySchedule:
+        if (n.roomId != null && state.roomById(n.roomId!) != null) {
+          Navigator.of(context).push(
+            MaterialPageRoute(
+              builder: (_) =>
+                  RoomDetailScreen(roomId: n.roomId!, initialTab: 1),
+            ),
+          );
+        } else {
+          Navigator.of(context).push(
+            MaterialPageRoute(builder: (_) => const MyShiftsScreen()),
+          );
+        }
+        return;
+      case NotificationType.newAnnouncement:
+        if (n.roomId != null && state.roomById(n.roomId!) != null) {
+          Navigator.of(context).push(
+            MaterialPageRoute(
+              builder: (_) =>
+                  RoomDetailScreen(roomId: n.roomId!, initialTab: 0),
+            ),
+          );
+        } else {
+          Navigator.of(context).push(
+            MaterialPageRoute(builder: (_) => const AnnouncementsHubScreen()),
+          );
+        }
+        return;
+      case NotificationType.invite:
+      case NotificationType.joinRequest:
+        if (n.roomId != null && state.roomById(n.roomId!) != null) {
+          Navigator.of(context).push(
+            MaterialPageRoute(
+              builder: (_) =>
+                  RoomDetailScreen(roomId: n.roomId!, initialTab: 2),
+            ),
+          );
+        }
+        return;
+      case NotificationType.absenceAlert:
+      case NotificationType.vacantOffer:
+        if (n.roomId != null && state.roomById(n.roomId!) != null) {
+          Navigator.of(context).push(
+            MaterialPageRoute(
+              builder: (_) =>
+                  RoomDetailScreen(roomId: n.roomId!, initialTab: 1),
+            ),
+          );
+        }
+        return;
+      case NotificationType.emptySlot:
+      case NotificationType.swapRequest:
+      case NotificationType.reminder:
+        if (n.roomId != null && state.roomById(n.roomId!) != null) {
+          Navigator.of(context).push(
+            MaterialPageRoute(
+              builder: (_) =>
+                  RoomDetailScreen(roomId: n.roomId!, initialTab: 1),
+            ),
+          );
+        } else {
+          Navigator.of(context).push(
+            MaterialPageRoute(builder: (_) => const MyShiftsScreen()),
+          );
+        }
+        return;
+    }
+  }
+
   Widget _buildStandardAlertCard(AppState state, AppNotification n) {
     final isConflict = n.type == NotificationType.conflict;
     final isInvite = n.type == NotificationType.invite;
@@ -696,22 +804,7 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
 
     return InkWell(
       borderRadius: BorderRadius.circular(18),
-      onTap: () {
-        state.markNotificationRead(n.id);
-        if (isDM && n.relatedId != null) {
-          Navigator.of(context).push(
-            MaterialPageRoute(
-              builder: (_) => ChatScreen(otherUserId: n.relatedId!),
-            ),
-          );
-        } else if (isOwnerRemAlert && n.roomId != null) {
-          Navigator.of(context).push(
-            MaterialPageRoute(
-              builder: (_) => ShiftReminderTrackerScreen(roomId: n.roomId!),
-            ),
-          );
-        }
-      },
+      onTap: () => _openNotificationTarget(state, n),
       child: Container(
         padding: const EdgeInsets.all(14),
         decoration: BoxDecoration(

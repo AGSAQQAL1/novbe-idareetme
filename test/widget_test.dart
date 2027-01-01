@@ -408,4 +408,71 @@ void main() {
       expect(permRt.audienceMode, 'singleRoom');
     });
   });
+
+  group('v7 Models & Features', () {
+    test('PersonalShiftAlarm supports multiple independent alarms for the same room', () {
+      const a1 = PersonalShiftAlarm(
+        id: 'pa_1',
+        scopeKey: 'r1',
+        daysBefore: 1,
+        hoursBefore: 0,
+        label: 'Hazırlıq',
+        enabled: true,
+      );
+      const a2 = PersonalShiftAlarm(
+        id: 'pa_2',
+        scopeKey: 'r1',
+        daysBefore: 0,
+        hoursBefore: 5,
+        label: 'Çıxış vaxtı',
+        enabled: false,
+      );
+      final u = AppUser(
+        id: 'u_v7',
+        firstName: 'Əli',
+        lastName: 'Vəliyev',
+        username: 'ali',
+        email: 'ali@example.com',
+        emailVerified: true,
+        phone: '',
+        specialty: 'Həkim',
+        facility: '',
+        passwordHash: 'h',
+        personalAlarms: const [a1, a2],
+        createdAt: DateTime(2027, 1, 1),
+      );
+      final rt = AppUser.fromJson(u.toJson());
+      expect(rt.personalAlarms.length, 2);
+      expect(rt.personalAlarms[0].scopeKey, 'r1');
+      expect(rt.personalAlarms[0].totalHoursBefore, 24);
+      expect(rt.personalAlarms[0].enabled, isTrue);
+      expect(rt.personalAlarms[1].scopeKey, 'r1');
+      expect(rt.personalAlarms[1].totalHoursBefore, 5);
+      expect(rt.personalAlarms[1].enabled, isFalse);
+      expect(rt.personalAlarms[1].displayOffset, '5 saat əvvəl');
+    });
+
+    test('AppUser migrates legacy personalShiftAlarms map to personalAlarms list', () {
+      final legacy = {
+        'id': 'u_leg',
+        'firstName': 'Aysel',
+        'lastName': 'Həsənova',
+        'username': 'aysel',
+        'email': 'aysel@example.com',
+        'emailVerified': true,
+        'phone': '',
+        'specialty': 'Tibb bacısı',
+        'facility': '',
+        'passwordHash': 'h',
+        'personalShiftAlarms': {'all': 29},
+        'createdAt': '2027-01-01T00:00:00.000Z',
+      };
+      final parsed = AppUser.fromJson(legacy);
+      expect(parsed.personalAlarms.length, 1);
+      expect(parsed.personalAlarms.first.scopeKey, 'all');
+      expect(parsed.personalAlarms.first.daysBefore, 1);
+      expect(parsed.personalAlarms.first.hoursBefore, 5);
+      expect(parsed.personalAlarms.first.displayOffset, '1 gün 5 saat əvvəl');
+    });
+  });
 }
