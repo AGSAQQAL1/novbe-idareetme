@@ -63,6 +63,7 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
   List<AppNotification> _notifications = [];
   List<ShiftReminderRecord> _shiftReminders = [];
   List<String> _departments = [];
+  List<String> _roles = ['Həkim', 'Tibb bacısı', 'Porter', 'Sanitar', 'Digər'];
   List<MedicalAvatar> _avatarLibrary = [];
 
   final Set<String> _knownNotifIds = {};
@@ -115,6 +116,12 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
 
   List<AppUser> get allUsers => List.unmodifiable(_users);
   List<Room> get allRooms => List.unmodifiable(_rooms);
+  List<Announcement> get allAnnouncements {
+    final copy = List<Announcement>.from(_announcements)
+      ..sort((a, b) => b.createdAt.compareTo(a.createdAt));
+    return copy;
+  }
+
   List<AbsenceAlert> get allAbsenceAlerts => List.unmodifiable(_absenceAlerts);
   List<RoomInvite> get allInvites => List.unmodifiable(_invites);
   List<RoomJoinRequest> get allJoinRequests => List.unmodifiable(_joinRequests);
@@ -122,6 +129,7 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
   List<ShiftReminderRecord> get allShiftReminders =>
       List.unmodifiable(_shiftReminders);
   List<String> get departments => List.unmodifiable(_departments);
+  List<String> get roles => List.unmodifiable(_roles);
   List<MedicalAvatar> get avatarLibrary => List.unmodifiable(_avatarLibrary);
 
   @override
@@ -237,6 +245,12 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
     if (d['departments'] is List) {
       _departments = List<String>.from(d['departments'] as List);
     }
+    if (d['roles'] is List) {
+      final parsedRoles = List<String>.from(d['roles'] as List)
+          .where((e) => e.trim().isNotEmpty)
+          .toList();
+      if (parsedRoles.isNotEmpty) _roles = parsedRoles;
+    }
     if (d['avatarLibrary'] is List) {
       _avatarLibrary = (d['avatarLibrary'] as List)
           .map((e) => MedicalAvatar.fromJson(e as Map<String, dynamic>))
@@ -335,6 +349,7 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
         userId: uid,
         rooms: _rooms,
         assignments: _assignments,
+        currentUser: userById(uid),
       );
     }
   }
@@ -376,6 +391,7 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
         'notifications': _notifications.map((e) => e.toJson()).toList(),
         'shiftReminders': _shiftReminders.map((e) => e.toJson()).toList(),
         'departments': _departments,
+        'roles': _roles,
         'avatarLibrary': _avatarLibrary.map((e) => e.toJson()).toList(),
       };
       await prefs.setString(_storageKey, jsonEncode(data));
@@ -1189,7 +1205,14 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
   // ---------------- ANNOUNCEMENTS & COMMENTS ----------------
 
   List<Announcement> announcementsForRoom(String roomId) {
-    final list = _announcements.where((a) => a.roomId == roomId).toList();
+    final list = _announcements.where((a) {
+      if (a.isExpired) return false;
+      if (a.audienceMode == 'allRooms') return true;
+      if (a.audienceMode == 'multiRoom') {
+        return a.roomId == roomId || a.targetRoomIds.contains(roomId);
+      }
+      return a.roomId == roomId;
+    }).toList();
     list.sort((a, b) {
       if (a.isPinned != b.isPinned) return a.isPinned ? -1 : 1;
       return b.createdAt.compareTo(a.createdAt);
@@ -1200,6 +1223,15 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
   List<Announcement> baseAnnouncements() {
     final uid = _currentUserId;
     final list = _announcements.where((a) {
+      if (a.isExpired) return false;
+      if (a.audienceMode == 'publicEveryone' || a.audienceMode == 'allRooms') {
+        return true;
+      }
+      if (a.audienceMode == 'multiRoom' && uid != null) {
+        return a.authorId == uid ||
+            a.targetRoomIds.any((rid) =>
+                roomById(rid)?.memberIds.contains(uid) ?? false);
+      }
       if (a.isStaffSearch && a.roomId.isEmpty) return true;
       final r = roomById(a.roomId);
       if (r == null) return a.isStaffSearch;
@@ -1220,10 +1252,13 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
     required int targetYear,
     required int targetMonth,
     required String note,
+    int durationDays = 14,
   }) {
     final u = currentUser;
     if (u == null) return;
     final room = roomId.isNotEmpty ? roomById(roomId) : null;
+    final now = DateTime.now();
+    final daysClamped = durationDays.clamp(1, 31);
     final daysText = neededGenerally
         ? 'Ümumiyyətlə növbətçi lazımdır'
         : '${AzDates.monthYear(targetYear, targetMonth)}: ${(List<int>.from(selectedDays)..sort()).join(', ')}';
@@ -1241,7 +1276,11 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
           neededGenerally ? const [] : (List<int>.from(selectedDays)..sort()),
       targetYear: targetYear,
       targetMonth: targetMonth,
-      createdAt: DateTime.now(),
+      durationDays: daysClamped,
+      isPermanent: false,
+      expiresAt: now.add(Duration(days: daysClamped)),
+      audienceMode: room != null ? 'singleRoom' : 'publicEveryone',
+      createdAt: now,
     );
     _announcements.insert(0, ann);
     _syncRemote('set_doc', {
@@ -1275,10 +1314,16 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
     bool isMonthlySchedule = false,
     int? targetYear,
     int? targetMonth,
+    int? durationDays = 30,
+    bool isPermanent = false,
+    String audienceMode = 'singleRoom',
+    List<String> targetRoomIds = const [],
   }) {
     final u = currentUser;
-    final room = roomById(roomId);
-    if (u == null || room == null) return;
+    if (u == null) return;
+    final room = roomId.isNotEmpty ? roomById(roomId) : null;
+    final now = DateTime.now();
+    final clamped = (durationDays ?? 30).clamp(1, 31);
     final ann = Announcement(
       id: 'ann_${_uuid.v4().substring(0, 8)}',
       roomId: roomId,
@@ -1288,7 +1333,12 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
       isMonthlySchedule: isMonthlySchedule,
       targetYear: targetYear,
       targetMonth: targetMonth,
-      createdAt: DateTime.now(),
+      durationDays: isPermanent ? null : clamped,
+      isPermanent: isPermanent,
+      expiresAt: isPermanent ? null : now.add(Duration(days: clamped)),
+      audienceMode: audienceMode,
+      targetRoomIds: targetRoomIds,
+      createdAt: now,
     );
     _announcements.insert(0, ann);
     _syncRemote('set_doc', {
@@ -1296,7 +1346,18 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
       'id': ann.id,
       'data': ann.toJson(),
     });
-    for (final mid in room.memberIds) {
+    final Set<String> recipients = {};
+    if (audienceMode == 'publicEveryone' || audienceMode == 'allRooms') {
+      recipients.addAll(_users.map((usr) => usr.id));
+    } else if (audienceMode == 'multiRoom') {
+      for (final rid in targetRoomIds) {
+        final rr = roomById(rid);
+        if (rr != null) recipients.addAll(rr.memberIds);
+      }
+    } else if (room != null) {
+      recipients.addAll(room.memberIds);
+    }
+    for (final mid in recipients) {
       if (mid == u.id) continue;
       _pushNotification(
         type: isMonthlySchedule
@@ -1304,12 +1365,12 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
             : NotificationType.newAnnouncement,
         recipientId: mid,
         title: isMonthlySchedule
-            ? '${room.name} — yeni ayın növbə elanı'
-            : '${room.name}: ${ann.title}',
+            ? '${room?.name ?? 'Otaq'} — yeni ayın növbə elanı'
+            : '${room?.name ?? 'Ümumi'}: ${ann.title}',
         body: isMonthlySchedule
-            ? '${AzDates.monthYear(targetYear ?? DateTime.now().year, targetMonth ?? DateTime.now().month)} üçün uyğunluq seçimlərinizi qeyd edin.'
+            ? '${AzDates.monthYear(targetYear ?? now.year, targetMonth ?? now.month)} üçün uyğunluq seçimlərinizi qeyd edin.'
             : ann.body,
-        roomId: roomId,
+        roomId: room?.id,
         relatedId: ann.id,
       );
     }
@@ -1320,12 +1381,25 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
     String id, {
     required String title,
     required String body,
+    int? durationDays,
+    bool? isPermanent,
+    String? audienceMode,
+    List<String>? targetRoomIds,
   }) {
     final idx = _announcements.indexWhere((a) => a.id == id);
     if (idx < 0) return;
-    final ann = _announcements[idx].copyWith(
+    final current = _announcements[idx];
+    final nextPerm = isPermanent ?? current.isPermanent;
+    final nextDur = nextPerm ? null : (durationDays ?? current.durationDays ?? 30).clamp(1, 31);
+    final ann = current.copyWith(
       title: title.trim(),
       body: body.trim(),
+      isPermanent: nextPerm,
+      durationDays: nextDur,
+      expiresAt: nextPerm ? null : current.createdAt.add(Duration(days: nextDur!)),
+      clearExpiresAt: nextPerm,
+      audienceMode: audienceMode,
+      targetRoomIds: targetRoomIds,
       updatedAt: DateTime.now(),
     );
     _announcements[idx] = ann;
@@ -1447,6 +1521,56 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
       'data': updated.toJson(),
     });
     _commit();
+  }
+
+  /// Instant 3-state tap cycle:
+  /// empty (null) -> Green (true: Gəlirəm) -> Red (false: Gələ bilmirəm) -> empty (null)
+  void cycleDayAvailability({
+    required String roomId,
+    required String userId,
+    required int year,
+    required int month,
+    required int day,
+  }) {
+    final cfg = scheduleConfigFor(roomId, year, month);
+    if (cfg.isPublished) return;
+    final idx = _availabilities.indexWhere((a) =>
+        a.roomId == roomId &&
+        a.userId == userId &&
+        a.year == year &&
+        a.month == month);
+    MemberAvailability updated;
+    if (idx >= 0) {
+      if (_availabilities[idx].isConfirmed) return;
+      final map = Map<int, bool>.from(_availabilities[idx].dayStatuses);
+      final current = map[day];
+      if (current == null) {
+        map[day] = true; // 1st tap: Green
+      } else if (current == true) {
+        map[day] = false; // 2nd tap: Red
+      } else {
+        map.remove(day); // 3rd tap: Empty
+      }
+      updated = _availabilities[idx].copyWith(dayStatuses: map);
+      _availabilities[idx] = updated;
+    } else {
+      updated = MemberAvailability(
+        roomId: roomId,
+        userId: userId,
+        year: year,
+        month: month,
+        dayStatuses: {day: true},
+        maxShifts: 10,
+      );
+      _availabilities.add(updated);
+    }
+    notifyListeners();
+    _persist();
+    _syncRemote('set_doc', {
+      'collection': 'availabilities',
+      'id': updated.key,
+      'data': updated.toJson(),
+    });
   }
 
   void setMaxShifts({
@@ -2335,5 +2459,155 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
     if (!res.ok) return res.error ?? 'Növbə qəbul edilmədi.';
     await refreshFromServer();
     return null;
+  }
+
+  // ---------------- V6: NOTIF DELETE, USER DELETE, ROLES, PERSONAL COLORS & ALARMS, ROOM HOURS ----------------
+
+  void deleteNotification(String id) {
+    _notifications.removeWhere((n) => n.id == id);
+    _commit();
+    _api.delete('/api/notifications/$id');
+  }
+
+  Future<String?> adminDeleteUserAsync(String userId) async {
+    if (!isCurrentAdmin) return 'Yalnız Baş Admin istifadəçini silə bilər.';
+    final res = await _api.delete('/api/admin/users/$userId');
+    if (!res.ok) return res.error ?? 'İstifadəçi silinmədi.';
+    await refreshFromServer();
+    return null;
+  }
+
+  void adminAddRole(String name) {
+    if (!isCurrentAdmin) return;
+    final clean = name.trim();
+    if (clean.isEmpty || _roles.contains(clean)) return;
+    _roles.add(clean);
+    _syncRemote('admin_update_meta', {'roles': _roles});
+    _commit();
+  }
+
+  void adminRenameRole(String oldName, String newName) {
+    if (!isCurrentAdmin) return;
+    final clean = newName.trim();
+    final idx = _roles.indexOf(oldName);
+    if (idx < 0 || clean.isEmpty) return;
+    _roles[idx] = clean;
+    _syncRemote('admin_update_meta', {'roles': _roles});
+    _commit();
+  }
+
+  void adminDeleteRole(String name) {
+    if (!isCurrentAdmin || _roles.length <= 1) return;
+    _roles.remove(name);
+    _syncRemote('admin_update_meta', {'roles': _roles});
+    _commit();
+  }
+
+  /// Personal room color used ONLY inside THIS user's "Mənim növbələrim" screen.
+  int roomColorForCurrentUser(Room room) {
+    final override = currentUser?.roomColorOverrides[room.id];
+    return override ?? room.colorValue;
+  }
+
+  void setUserRoomColor(String roomId, int colorValue) {
+    final u = currentUser;
+    if (u == null) return;
+    final idx = _users.indexWhere((x) => x.id == u.id);
+    if (idx < 0) return;
+    final nextMap = Map<String, int>.from(u.roomColorOverrides)
+      ..[roomId] = colorValue;
+    _users[idx] = u.copyWith(roomColorOverrides: nextMap);
+    _commit();
+    _api.patch('/api/me', {'roomColorOverrides': nextMap});
+  }
+
+  void togglePersonalAlarmsEnabled(bool enabled) {
+    final u = currentUser;
+    if (u == null) return;
+    final idx = _users.indexWhere((x) => x.id == u.id);
+    if (idx < 0) return;
+    _users[idx] = u.copyWith(personalAlarmsEnabled: enabled);
+    _commit();
+    _api.patch('/api/me', {'personalAlarmsEnabled': enabled});
+    LocalNotificationService.instance.syncScheduledShiftReminders(
+      userId: u.id,
+      rooms: _rooms,
+      assignments: _assignments,
+      currentUser: _users[idx],
+    );
+  }
+
+  void setPersonalShiftAlarm({
+    required String scopeKey, // 'all' or specific roomId
+    required int totalHoursBefore,
+  }) {
+    final u = currentUser;
+    if (u == null) return;
+    final idx = _users.indexWhere((x) => x.id == u.id);
+    if (idx < 0) return;
+    final nextMap = Map<String, int>.from(u.personalShiftAlarms)
+      ..[scopeKey] = totalHoursBefore;
+    _users[idx] = u.copyWith(personalShiftAlarms: nextMap);
+    _commit();
+    _api.patch('/api/me', {'personalShiftAlarms': nextMap});
+    LocalNotificationService.instance.syncScheduledShiftReminders(
+      userId: u.id,
+      rooms: _rooms,
+      assignments: _assignments,
+      currentUser: _users[idx],
+    );
+  }
+
+  void removePersonalShiftAlarm(String scopeKey) {
+    final u = currentUser;
+    if (u == null) return;
+    final idx = _users.indexWhere((x) => x.id == u.id);
+    if (idx < 0) return;
+    final nextMap = Map<String, int>.from(u.personalShiftAlarms)
+      ..remove(scopeKey);
+    _users[idx] = u.copyWith(personalShiftAlarms: nextMap);
+    _commit();
+    _api.patch('/api/me', {'personalShiftAlarms': nextMap});
+    LocalNotificationService.instance.syncScheduledShiftReminders(
+      userId: u.id,
+      rooms: _rooms,
+      assignments: _assignments,
+      currentUser: _users[idx],
+    );
+  }
+
+  void updateRoomReminderRules(String roomId, List<RoomReminderRule> rules) {
+    final idx = _rooms.indexWhere((r) => r.id == roomId);
+    if (idx < 0) return;
+    final updated = _rooms[idx].copyWith(
+      reminderRules: rules,
+      reminderEnabled: rules.isNotEmpty,
+    );
+    _rooms[idx] = updated;
+    _commit();
+    _syncRemote('update_room', {
+      'roomId': roomId,
+      'reminderEnabled': rules.isNotEmpty,
+      'reminderRules': rules.map((e) => e.toJson()).toList(),
+    });
+    if (_currentUserId != null) {
+      LocalNotificationService.instance.syncScheduledShiftReminders(
+        userId: _currentUserId!,
+        rooms: _rooms,
+        assignments: _assignments,
+        currentUser: currentUser,
+      );
+    }
+  }
+
+  void updateRoomShiftHoursConfig(String roomId, RoomShiftHoursConfig cfg) {
+    final idx = _rooms.indexWhere((r) => r.id == roomId);
+    if (idx < 0) return;
+    _rooms[idx] = _rooms[idx].copyWith(shiftHoursConfig: cfg);
+    _commit();
+    _syncRemote('update_room', {
+      'roomId': roomId,
+      'shiftHoursConfig': cfg.toJson(),
+    });
   }
 }

@@ -92,6 +92,23 @@ class RemoteApi {
     }
   }
 
+  Future<ApiResponse> delete(String path) async {
+    try {
+      final res = await http
+          .delete(
+            Uri.parse('$kCentralServerHttp$path'),
+            headers: _headers(),
+          )
+          .timeout(const Duration(seconds: 15));
+      return ApiResponse(res.statusCode, _decode(res.body));
+    } catch (e) {
+      return const ApiResponse(
+        0,
+        {'error': 'Mərkəzi serverə qoşulmaq alınmadı. İnterneti yoxlayın.'},
+      );
+    }
+  }
+
   Future<ApiResponse> syncAction(
     String action,
     Map<String, dynamic> payload,

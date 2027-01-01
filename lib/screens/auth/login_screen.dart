@@ -65,18 +65,14 @@ class _LoginScreenState extends State<LoginScreen> {
             child: Column(
               mainAxisSize: MainAxisSize.min,
               children: [
-                // Subtle brand mark above the login card
-                Container(
-                  width: 58,
-                  height: 58,
-                  decoration: BoxDecoration(
-                    color: AppColors.primaryBlue.withValues(alpha: 0.12),
-                    borderRadius: BorderRadius.circular(18),
-                  ),
-                  child: const Icon(
-                    Icons.calendar_month_rounded,
-                    color: AppColors.primaryBlue,
-                    size: 30,
+                // Brand logo mark
+                ClipRRect(
+                  borderRadius: BorderRadius.circular(18),
+                  child: Image.asset(
+                    'assets/logo.png',
+                    width: 68,
+                    height: 68,
+                    fit: BoxFit.cover,
                   ),
                 ),
                 const SizedBox(height: 12),

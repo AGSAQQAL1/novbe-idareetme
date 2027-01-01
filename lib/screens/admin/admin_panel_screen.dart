@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import 'package:uuid/uuid.dart';
+import '../../core/az_dates.dart';
 import '../../core/theme.dart';
 import '../../models/models.dart';
 import '../../services/image_helper.dart';
@@ -20,12 +21,13 @@ class _AdminPanelScreenState extends State<AdminPanelScreen>
   late TabController _tabs;
   late TextEditingController _rulesCtrl;
   final _deptCtrl = TextEditingController();
+  final _roleCtrl = TextEditingController();
   static const _uuid = Uuid();
 
   @override
   void initState() {
     super.initState();
-    _tabs = TabController(length: 4, vsync: this);
+    _tabs = TabController(length: 6, vsync: this);
     _rulesCtrl = TextEditingController(
       text: context.read<AppState>().platformRules,
     );
@@ -36,6 +38,7 @@ class _AdminPanelScreenState extends State<AdminPanelScreen>
     _tabs.dispose();
     _rulesCtrl.dispose();
     _deptCtrl.dispose();
+    _roleCtrl.dispose();
     super.dispose();
   }
 
@@ -146,6 +149,89 @@ class _AdminPanelScreenState extends State<AdminPanelScreen>
             ),
           ],
         ),
+      ),
+    );
+  }
+
+  Future<void> _confirmDeleteUser(AppState state, AppUser u) async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('İstifadəçini sil'),
+        content: Text(
+          '"${u.fullName}" adlı istifadəçini sistemdən birdəfəlik silmək istədiyinizə əminsiniz?',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Ləğv et'),
+          ),
+          ElevatedButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            style: ElevatedButton.styleFrom(
+              backgroundColor: AppColors.red,
+              minimumSize: const Size(90, 42),
+            ),
+            child: const Text('Sil'),
+          ),
+        ],
+      ),
+    );
+    if (ok == true) {
+      final err = await state.adminDeleteUserAsync(u.id);
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(err ?? '${u.fullName} sistemdən silindi.'),
+        ),
+      );
+    }
+  }
+
+  void _editAnnouncementDialog(AppState state, Announcement ann) {
+    final titleCtrl = TextEditingController(text: ann.title);
+    final bodyCtrl = TextEditingController(text: ann.body);
+    showDialog(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Elanı redaktə et'),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            TextField(
+              controller: titleCtrl,
+              decoration: const InputDecoration(labelText: 'Başlıq'),
+            ),
+            const SizedBox(height: 10),
+            TextField(
+              controller: bodyCtrl,
+              maxLines: 3,
+              decoration: const InputDecoration(labelText: 'Mətn'),
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('Ləğv et'),
+          ),
+          ElevatedButton(
+            onPressed: () {
+              if (titleCtrl.text.trim().isEmpty) return;
+              state.updateAnnouncement(
+                ann.id,
+                title: titleCtrl.text,
+                body: bodyCtrl.text,
+              );
+              Navigator.pop(ctx);
+              ScaffoldMessenger.of(context).showSnackBar(
+                const SnackBar(content: Text('Elan yeniləndi.')),
+              );
+            },
+            style: ElevatedButton.styleFrom(minimumSize: const Size(110, 42)),
+            child: const Text('Yadda saxla'),
+          ),
+        ],
       ),
     );
   }
@@ -325,7 +411,9 @@ class _AdminPanelScreenState extends State<AdminPanelScreen>
           tabs: const [
             Tab(text: 'Otaqlar'),
             Tab(text: 'İstifadəçilər'),
+            Tab(text: 'Elanlar'),
             Tab(text: 'Şöbələr'),
+            Tab(text: 'Vəzifələr'),
             Tab(text: 'Avatar & Qaydalar'),
           ],
         ),
@@ -335,7 +423,9 @@ class _AdminPanelScreenState extends State<AdminPanelScreen>
         children: [
           _buildRoomsTab(context, state),
           _buildUsersTab(context, state),
+          _buildAnnouncementsTab(context, state),
           _buildDepartmentsTab(context, state),
+          _buildRolesTab(context, state),
           _buildAvatarsAndRulesTab(context, state),
         ],
       ),
@@ -466,7 +556,7 @@ class _AdminPanelScreenState extends State<AdminPanelScreen>
                   IconButton(
                     tooltip: 'Köməkçi Admin hüquqları',
                     icon: const Icon(Icons.admin_panel_settings_outlined,
-                        color: AppColors.purple),
+                        color: AppColors.purple, size: 21),
                     onPressed: () => _editSubAdminDialog(state, u),
                   ),
                 if (state.canBlockUsers)
@@ -481,11 +571,142 @@ class _AdminPanelScreenState extends State<AdminPanelScreen>
                       ),
                     ),
                   ),
+                if (state.isCurrentAdmin)
+                  IconButton(
+                    tooltip: 'İstifadəçini sistemdən sil',
+                    icon: const Icon(Icons.delete_forever_outlined,
+                        color: AppColors.red, size: 22),
+                    onPressed: () => _confirmDeleteUser(state, u),
+                  ),
               ],
             ],
           ),
         );
       }).toList(),
+    );
+  }
+
+  Widget _buildAnnouncementsTab(BuildContext context, AppState state) {
+    final all = state.allAnnouncements;
+    return ListView(
+      padding: const EdgeInsets.all(16),
+      children: [
+        Text(
+          'Platformadakı bütün elanlar (${all.length})',
+          style: TextStyle(
+            fontSize: 15,
+            fontWeight: FontWeight.w800,
+            color: context.primaryText,
+          ),
+        ),
+        const SizedBox(height: 10),
+        if (all.isEmpty)
+          const Padding(
+            padding: EdgeInsets.only(top: 40),
+            child: Center(child: Text('Hələ heç bir elan yoxdur.')),
+          )
+        else
+          ...all.map((ann) {
+            final room = ann.roomId.isNotEmpty ? state.roomById(ann.roomId) : null;
+            final author = state.userById(ann.authorId);
+            final typeLabel = ann.isStaffSearch
+                ? 'İşçi axtarışı'
+                : ann.isMonthlySchedule
+                    ? 'Növbə cədvəli'
+                    : 'Mətn elanı';
+            return Container(
+              margin: const EdgeInsets.only(bottom: 10),
+              padding: const EdgeInsets.all(13),
+              decoration: BoxDecoration(
+                color: context.cardBg,
+                borderRadius: BorderRadius.circular(14),
+                border: Border.all(
+                  color: ann.isExpired
+                      ? AppColors.red.withValues(alpha: 0.4)
+                      : context.softBorder,
+                ),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      Expanded(
+                        child: Wrap(
+                          spacing: 6,
+                          runSpacing: 4,
+                          children: [
+                            StatusPill(
+                              text: typeLabel,
+                              bgColor: AppColors.tealSurface,
+                              textColor: AppColors.teal,
+                            ),
+                            StatusPill(
+                              text: room != null
+                                  ? 'Otaq: ${room.name}'
+                                  : (ann.audienceMode == 'public'
+                                      ? 'Hər kəsə açıq'
+                                      : ann.audienceMode == 'allRooms'
+                                          ? 'Bütün otaqlar'
+                                          : 'Ümumi'),
+                              bgColor: context.tintBlueBg,
+                              textColor: AppColors.primaryBlue,
+                            ),
+                            if (ann.isPermanent)
+                              const StatusPill(
+                                text: 'Daimi',
+                                bgColor: AppColors.greenSoft,
+                                textColor: AppColors.green,
+                              ),
+                            if (ann.isExpired)
+                              const StatusPill(
+                                text: 'Müddəti bitib',
+                                bgColor: AppColors.redSoft,
+                                textColor: AppColors.red,
+                              ),
+                          ],
+                        ),
+                      ),
+                      if (state.canManageAnnouncements) ...[
+                        IconButton(
+                          tooltip: 'Redaktə et',
+                          icon: const Icon(Icons.edit_outlined, size: 19),
+                          onPressed: () => _editAnnouncementDialog(state, ann),
+                        ),
+                        IconButton(
+                          tooltip: 'Sil',
+                          icon: const Icon(Icons.delete_outline,
+                              size: 19, color: AppColors.red),
+                          onPressed: () => state.deleteAnnouncement(ann.id),
+                        ),
+                      ],
+                    ],
+                  ),
+                  const SizedBox(height: 6),
+                  Text(
+                    ann.title,
+                    style: const TextStyle(
+                        fontWeight: FontWeight.w700, fontSize: 14.5),
+                  ),
+                  if (ann.body.isNotEmpty) ...[
+                    const SizedBox(height: 3),
+                    Text(
+                      ann.body,
+                      maxLines: 3,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(fontSize: 12.5, color: context.mutedText),
+                    ),
+                  ],
+                  const SizedBox(height: 5),
+                  Text(
+                    'Müəllif: ${author?.fullName ?? ann.authorId} • ${AzDates.relativeTime(ann.createdAt)}${ann.durationDays != null && !ann.isPermanent ? ' • ${ann.durationDays} gün' : ''}',
+                    style: TextStyle(fontSize: 11, color: context.mutedText),
+                  ),
+                ],
+              ),
+            );
+          }),
+      ],
     );
   }
 
@@ -568,6 +789,104 @@ class _AdminPanelScreenState extends State<AdminPanelScreen>
                     icon: const Icon(Icons.delete_outline,
                         color: AppColors.red, size: 20),
                     onPressed: () => state.adminDeleteDepartment(dep),
+                  ),
+                ],
+              ),
+            ),
+          );
+        }),
+      ],
+    );
+  }
+
+  Widget _buildRolesTab(BuildContext context, AppState state) {
+    if (!state.isCurrentAdmin) {
+      return const Center(
+        child: Text('Vəzifə siyahısını yalnız Baş Admin idarə edə bilər.'),
+      );
+    }
+    return ListView(
+      padding: const EdgeInsets.all(16),
+      children: [
+        Text(
+          'Sistem üzrə vəzifə və rollar (Qeydiyyat və Profil üçün)',
+          style: TextStyle(fontSize: 12.5, color: context.mutedText),
+        ),
+        const SizedBox(height: 10),
+        Row(
+          children: [
+            Expanded(
+              child: TextField(
+                controller: _roleCtrl,
+                decoration:
+                    const InputDecoration(hintText: 'Yeni vəzifə / rol adı'),
+              ),
+            ),
+            const SizedBox(width: 8),
+            ElevatedButton(
+              onPressed: () {
+                if (_roleCtrl.text.trim().isEmpty) return;
+                state.adminAddRole(_roleCtrl.text);
+                _roleCtrl.clear();
+              },
+              style: ElevatedButton.styleFrom(
+                backgroundColor: AppColors.teal,
+                minimumSize: const Size(84, 48),
+              ),
+              child: const Text('Əlavə'),
+            ),
+          ],
+        ),
+        const SizedBox(height: 14),
+        ...state.roles.map((role) {
+          return Container(
+            margin: const EdgeInsets.only(bottom: 8),
+            decoration: BoxDecoration(
+              color: context.cardBg,
+              borderRadius: BorderRadius.circular(14),
+              border: Border.all(color: context.softBorder),
+            ),
+            child: ListTile(
+              leading: const Icon(Icons.badge_outlined, color: AppColors.teal),
+              title: Text(role,
+                  style: const TextStyle(fontWeight: FontWeight.w600)),
+              trailing: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  IconButton(
+                    icon: const Icon(Icons.edit_outlined, size: 20),
+                    onPressed: () {
+                      final ctrl = TextEditingController(text: role);
+                      showDialog(
+                        context: context,
+                        builder: (ctx) => AlertDialog(
+                          title: const Text('Vəzifə adını dəyiş'),
+                          content: TextField(controller: ctrl),
+                          actions: [
+                            TextButton(
+                              onPressed: () => Navigator.pop(ctx),
+                              child: const Text('Ləğv et'),
+                            ),
+                            ElevatedButton(
+                              onPressed: () {
+                                state.adminRenameRole(role, ctrl.text);
+                                Navigator.pop(ctx);
+                              },
+                              style: ElevatedButton.styleFrom(
+                                  minimumSize: const Size(100, 42)),
+                              child: const Text('Yadda saxla'),
+                            ),
+                          ],
+                        ),
+                      );
+                    },
+                  ),
+                  IconButton(
+                    icon: const Icon(Icons.delete_outline,
+                        color: AppColors.red, size: 20),
+                    onPressed: state.roles.length <= 1
+                        ? null
+                        : () => state.adminDeleteRole(role),
                   ),
                 ],
               ),

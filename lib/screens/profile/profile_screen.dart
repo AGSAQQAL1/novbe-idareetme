@@ -791,7 +791,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
                 const Divider(height: 1),
                 ListTile(
                   leading: const Icon(Icons.badge_outlined),
-                  title: const Text('İxtisas / Vəzifə (opsional)'),
+                  title: const Text('İxtisas / Vəzifə *'),
                   trailing: Row(
                     mainAxisSize: MainAxisSize.min,
                     children: [
@@ -799,20 +799,104 @@ class _ProfileScreenState extends State<ProfileScreen> {
                         constraints: const BoxConstraints(maxWidth: 140),
                         child: Text(
                           user.specialty.isEmpty
-                              ? 'Qeyd edilməyib'
+                              ? 'Seçilməyib (məcburi)'
                               : user.specialty,
                           overflow: TextOverflow.ellipsis,
-                          style: TextStyle(color: context.mutedText),
+                          style: TextStyle(
+                            color: user.specialty.isEmpty
+                                ? AppColors.red
+                                : context.mutedText,
+                          ),
                         ),
                       ),
                       const Icon(Icons.chevron_right_rounded),
                     ],
                   ),
-                  onTap: () => _editFieldDialog(
-                    title: 'İxtisas / Vəzifə (boş saxlaya bilərsiniz)',
-                    initialValue: user.specialty,
-                    onSave: (v) => state.updateProfile(specialty: v.trim()),
-                  ),
+                  onTap: () {
+                    final roleList = List<String>.from(state.roles);
+                    if (!roleList.contains('Digər')) roleList.add('Digər');
+                    final isPreset = roleList.contains(user.specialty);
+                    String? chosen =
+                        isPreset ? user.specialty : (user.specialty.isNotEmpty ? 'Digər' : roleList.first);
+                    final customCtrl = TextEditingController(
+                      text: isPreset ? '' : user.specialty,
+                    );
+                    String? errText;
+                    showDialog(
+                      context: context,
+                      builder: (ctx) => StatefulBuilder(
+                        builder: (ctx, setDlg) => AlertDialog(
+                          title: const Text('Vəzifə / İxtisas seçin'),
+                          content: Column(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              DropdownButtonFormField<String>(
+                                initialValue: chosen,
+                                decoration: const InputDecoration(
+                                  labelText: 'Vəzifə (məcburi)',
+                                ),
+                                items: roleList
+                                    .map((r) => DropdownMenuItem(
+                                          value: r,
+                                          child: Text(r),
+                                        ))
+                                    .toList(),
+                                onChanged: (v) => setDlg(() {
+                                  chosen = v;
+                                  errText = null;
+                                }),
+                              ),
+                              if (chosen == 'Digər') ...[
+                                const SizedBox(height: 10),
+                                TextField(
+                                  controller: customCtrl,
+                                  decoration: InputDecoration(
+                                    labelText: 'Vəzifənizi yazın',
+                                    errorText: errText,
+                                  ),
+                                ),
+                              ] else if (errText != null) ...[
+                                const SizedBox(height: 6),
+                                Text(
+                                  errText!,
+                                  style: const TextStyle(
+                                      color: AppColors.red, fontSize: 12),
+                                ),
+                              ],
+                            ],
+                          ),
+                          actions: [
+                            TextButton(
+                              onPressed: () => Navigator.pop(ctx),
+                              child: const Text('Ləğv et'),
+                            ),
+                            ElevatedButton(
+                              onPressed: () {
+                                final value = chosen == 'Digər'
+                                    ? customCtrl.text.trim()
+                                    : (chosen ?? '').trim();
+                                if (value.isEmpty) {
+                                  setDlg(() => errText =
+                                      'Vəzifə sahəsi boş qala bilməz!');
+                                  return;
+                                }
+                                state.updateProfile(specialty: value);
+                                Navigator.pop(ctx);
+                                ScaffoldMessenger.of(context).showSnackBar(
+                                  const SnackBar(
+                                    content: Text('Vəzifə yeniləndi.'),
+                                  ),
+                                );
+                              },
+                              style: ElevatedButton.styleFrom(
+                                  minimumSize: const Size(110, 42)),
+                              child: const Text('Yadda saxla'),
+                            ),
+                          ],
+                        ),
+                      ),
+                    );
+                  },
                 ),
                 const Divider(height: 1),
                 ListTile(

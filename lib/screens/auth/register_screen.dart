@@ -12,14 +12,6 @@ class RegisterScreen extends StatefulWidget {
 }
 
 class _RegisterScreenState extends State<RegisterScreen> {
-  static const List<String> _specialties = [
-    'Həkim',
-    'Tibb bacısı',
-    'Porter',
-    'Sanitar',
-    'Digər',
-  ];
-
   final _firstCtrl = TextEditingController();
   final _lastCtrl = TextEditingController();
   final _emailCtrl = TextEditingController();
@@ -54,7 +46,12 @@ class _RegisterScreenState extends State<RegisterScreen> {
     }
     final spec = _selectedSpecialty == 'Digər'
         ? _customSpecCtrl.text.trim()
-        : (_selectedSpecialty ?? '');
+        : (_selectedSpecialty ?? '').trim();
+    if (spec.isEmpty) {
+      setState(() =>
+          _error = 'Vəzifə / ixtisas seçimi məcburidir. Zəhmət olmasa seçin.');
+      return;
+    }
 
     setState(() {
       _loading = true;
@@ -166,19 +163,31 @@ class _RegisterScreenState extends State<RegisterScreen> {
                 ),
               ),
               const SizedBox(height: 14),
-              _label('İxtisas'),
-              DropdownButtonFormField<String>(
-                initialValue: _selectedSpecialty,
-                decoration: const InputDecoration(
-                  prefixIcon: Icon(Icons.school_outlined),
-                  hintText: 'İxtisası seçin',
-                ),
-                items: _specialties
-                    .map(
-                      (s) => DropdownMenuItem(value: s, child: Text(s)),
-                    )
-                    .toList(),
-                onChanged: (v) => setState(() => _selectedSpecialty = v),
+              _label('Vəzifə / İxtisas *'),
+              Builder(
+                builder: (context) {
+                  final roleList = context.watch<AppState>().roles;
+                  final effectiveRoles = List<String>.from(roleList);
+                  if (!effectiveRoles.contains('Digər')) {
+                    effectiveRoles.add('Digər');
+                  }
+                  final currentVal = effectiveRoles.contains(_selectedSpecialty)
+                      ? _selectedSpecialty
+                      : null;
+                  return DropdownButtonFormField<String>(
+                    initialValue: currentVal,
+                    decoration: const InputDecoration(
+                      prefixIcon: Icon(Icons.school_outlined),
+                      hintText: 'Vəzifəni seçin (məcburi)',
+                    ),
+                    items: effectiveRoles
+                        .map(
+                          (s) => DropdownMenuItem(value: s, child: Text(s)),
+                        )
+                        .toList(),
+                    onChanged: (v) => setState(() => _selectedSpecialty = v),
+                  );
+                },
               ),
               if (_selectedSpecialty == 'Digər') ...[
                 const SizedBox(height: 10),

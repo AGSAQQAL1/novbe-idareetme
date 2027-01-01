@@ -8,6 +8,7 @@ import '../../services/scheduler.dart';
 import '../../state/app_state.dart';
 import '../../widgets/avatar_picker.dart';
 import '../../widgets/common_widgets.dart';
+import '../messages/chat_screen.dart';
 import 'shift_reminder_tracker_screen.dart';
 
 class RoomDetailScreen extends StatefulWidget {
@@ -349,9 +350,9 @@ class _RoomDetailScreenState extends State<RoomDetailScreen>
           ],
         ),
         actions: [
-          if (room.isOwnerOrModerator(user.id) || state.isCurrentAdmin)
+          if (isOwner)
             IconButton(
-              tooltip: 'Növbəni xatırlat və İzləmə',
+              tooltip: 'Növbəni xatırlat və İzləmə (Otaq sahibi)',
               icon: const Icon(Icons.alarm_rounded),
               onPressed: () => Navigator.of(context).push(
                 MaterialPageRoute(
@@ -484,229 +485,330 @@ class _AnnouncementsTab extends StatelessWidget {
   }) {
     final titleCtrl = TextEditingController(text: editing?.title ?? '');
     final bodyCtrl = TextEditingController(text: editing?.body ?? '');
+    var isPermanent = editing?.isPermanent ?? false;
+    var durationDays = (editing?.durationDays ?? 30).clamp(1, 31);
     showDialog(
       context: context,
-      builder: (ctx) => AlertDialog(
-        title: Text(editing != null ? 'Elanı redaktə et' : 'Yeni mətn elanı'),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            TextField(
-              controller: titleCtrl,
-              decoration: const InputDecoration(labelText: 'Başlıq'),
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setDlg) => AlertDialog(
+          title: Text(editing != null ? 'Elanı redaktə et' : 'Yeni mətn elanı'),
+          content: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                TextField(
+                  controller: titleCtrl,
+                  decoration: const InputDecoration(labelText: 'Başlıq'),
+                ),
+                const SizedBox(height: 10),
+                TextField(
+                  controller: bodyCtrl,
+                  maxLines: 3,
+                  decoration: const InputDecoration(labelText: 'Mətn'),
+                ),
+                const SizedBox(height: 10),
+                SwitchListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: const Text('Daimi elan',
+                      style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w700)),
+                  subtitle: const Text(
+                    'Aktiv edildikdə müddət limiti olmur.',
+                    style: TextStyle(fontSize: 11.5),
+                  ),
+                  value: isPermanent,
+                  activeTrackColor: AppColors.teal,
+                  onChanged: (v) => setDlg(() => isPermanent = v),
+                ),
+                if (!isPermanent) ...[
+                  Text(
+                    'Aktiv qalma müddəti: $durationDays gün',
+                    style: const TextStyle(
+                        fontSize: 12.5, fontWeight: FontWeight.w700),
+                  ),
+                  Slider(
+                    value: durationDays.toDouble(),
+                    min: 1,
+                    max: 31,
+                    divisions: 30,
+                    label: '$durationDays gün',
+                    activeColor: AppColors.teal,
+                    onChanged: (v) => setDlg(() => durationDays = v.round()),
+                  ),
+                ],
+              ],
             ),
-            const SizedBox(height: 10),
-            TextField(
-              controller: bodyCtrl,
-              maxLines: 3,
-              decoration: const InputDecoration(labelText: 'Mətn'),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx),
+              child: const Text('Ləğv et'),
+            ),
+            ElevatedButton(
+              onPressed: () {
+                final st = context.read<AppState>();
+                if (titleCtrl.text.trim().isEmpty) return;
+                if (editing != null) {
+                  st.updateAnnouncement(
+                    editing.id,
+                    title: titleCtrl.text,
+                    body: bodyCtrl.text,
+                    isPermanent: isPermanent,
+                    durationDays: isPermanent ? null : durationDays,
+                  );
+                } else {
+                  st.createAnnouncement(
+                    roomId: room.id,
+                    title: titleCtrl.text,
+                    body: bodyCtrl.text,
+                    isPermanent: isPermanent,
+                    durationDays: isPermanent ? null : durationDays,
+                    audienceMode: 'singleRoom',
+                  );
+                }
+                Navigator.pop(ctx);
+              },
+              style: ElevatedButton.styleFrom(minimumSize: const Size(120, 42)),
+              child: Text(editing != null ? 'Yadda saxla' : 'Elanı yerləşdir'),
             ),
           ],
         ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx),
-            child: const Text('Ləğv et'),
-          ),
-          ElevatedButton(
-            onPressed: () {
-              final st = context.read<AppState>();
-              if (titleCtrl.text.trim().isEmpty) return;
-              if (editing != null) {
-                st.updateAnnouncement(
-                  editing.id,
-                  title: titleCtrl.text,
-                  body: bodyCtrl.text,
-                );
-              } else {
-                st.createAnnouncement(
-                  roomId: room.id,
-                  title: titleCtrl.text,
-                  body: bodyCtrl.text,
-                );
-              }
-              Navigator.pop(ctx);
-            },
-            style: ElevatedButton.styleFrom(minimumSize: const Size(120, 42)),
-            child: Text(editing != null ? 'Yadda saxla' : 'Elanı yerləşdir'),
-          ),
-        ],
       ),
     );
   }
 
-  /// Section 3 Exact Form:
-  /// - Weekends (Sat/Sun) automatically detected by app
-  /// - Special days marked manually by owner
-  /// - Rest interval selected
+  /// Section 3 Exact Form + v6 Month Selector (current + 1..6 months ahead)
+  /// - Saturday border: light yellow (#FACC15)
+  /// - Sunday border: dark yellow (#B45309)
+  /// - Special days: purple unchanged
   /// - NO "Növbə başına nəfər" field!
   /// - Submit button labeled "Elanı yerləşdir"
   void _showNewShiftAnnouncementSheet(BuildContext context) {
     final state = context.read<AppState>();
-    final cfg = state.scheduleConfigFor(room.id, year, month);
-    final daysCount = AzDates.daysInMonth(year, month);
+    final now = DateTime.now();
+    final monthOptions = List.generate(
+      7,
+      (i) => DateTime(now.year, now.month + i, 1),
+    );
+    var selYear = year;
+    var selMonth = month;
+    if (!monthOptions.any((d) => d.year == selYear && d.month == selMonth)) {
+      selYear = monthOptions[1].year;
+      selMonth = monthOptions[1].month;
+    }
+
+    var cfg = state.scheduleConfigFor(room.id, selYear, selMonth);
     final selectedSpecial = Set<int>.from(cfg.specialDays);
     var restDays = cfg.minRestDays;
     final noteCtrl = TextEditingController(
       text:
-          'Zəhmət olmasa ${AzDates.monthYear(year, month)} ayı üçün uyğun olduğunuz günləri və ümumi növbə sayınızı qeyd edin.',
+          'Zəhmət olmasa ${AzDates.monthYear(selYear, selMonth)} ayı üçün uyğun olduğunuz günləri və ümumi növbə sayınızı qeyd edin.',
     );
 
     showModalBottomSheet(
       context: context,
       isScrollControlled: true,
       builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setSheet) => SafeArea(
-          child: Padding(
-            padding: EdgeInsets.fromLTRB(
-              18,
-              18,
-              18,
-              MediaQuery.of(ctx).viewInsets.bottom + 20,
-            ),
-            child: SingleChildScrollView(
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  Text(
-                    'Yeni ay elanı — ${AzDates.monthYear(year, month)}',
-                    style: const TextStyle(
-                      fontSize: 18,
-                      fontWeight: FontWeight.w800,
+        builder: (ctx, setSheet) {
+          final daysCount = AzDates.daysInMonth(selYear, selMonth);
+          return SafeArea(
+            child: Padding(
+              padding: EdgeInsets.fromLTRB(
+                18,
+                18,
+                18,
+                MediaQuery.of(ctx).viewInsets.bottom + 20,
+              ),
+              child: SingleChildScrollView(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Text(
+                      'Yeni ay elanı — ${AzDates.monthYear(selYear, selMonth)}',
+                      style: const TextStyle(
+                        fontSize: 18,
+                        fontWeight: FontWeight.w800,
+                      ),
                     ),
-                  ),
-                  const SizedBox(height: 8),
-                  Container(
-                    padding: const EdgeInsets.all(10),
-                    decoration: BoxDecoration(
-                      color: AppColors.amberSoft,
-                      borderRadius: BorderRadius.circular(12),
+                    const SizedBox(height: 10),
+                    DropdownButtonFormField<String>(
+                      initialValue: '$selYear-$selMonth',
+                      decoration: const InputDecoration(
+                        labelText: 'Ay seçimi (cari və ya gələcək aylar)',
+                      ),
+                      items: monthOptions
+                          .map((d) => DropdownMenuItem(
+                                value: '${d.year}-${d.month}',
+                                child: Text(AzDates.monthYear(d.year, d.month)),
+                              ))
+                          .toList(),
+                      onChanged: (v) {
+                        if (v == null) return;
+                        final parts = v.split('-');
+                        final ny = int.parse(parts[0]);
+                        final nm = int.parse(parts[1]);
+                        final nextCfg = state.scheduleConfigFor(room.id, ny, nm);
+                        setSheet(() {
+                          selYear = ny;
+                          selMonth = nm;
+                          cfg = nextCfg;
+                          selectedSpecial
+                            ..clear()
+                            ..addAll(nextCfg.specialDays);
+                          restDays = nextCfg.minRestDays;
+                          noteCtrl.text =
+                              'Zəhmət olmasa ${AzDates.monthYear(ny, nm)} ayı üçün uyğun olduğunuz günləri və ümumi növbə sayınızı qeyd edin.';
+                        });
+                      },
                     ),
-                    child: const Row(
-                      children: [
-                        Icon(Icons.auto_awesome_rounded,
-                            color: AppColors.amberCard, size: 18),
-                        SizedBox(width: 8),
-                        Expanded(
-                          child: Text(
-                            'Şənbə və bazar günləri proqram tərəfindən avtomatik qeyd edilib doldurulur (sarı çərçivə).',
-                            style: TextStyle(
-                              fontSize: 12,
-                              color: AppColors.amberCard,
-                              fontWeight: FontWeight.w600,
+                    const SizedBox(height: 10),
+                    Container(
+                      padding: const EdgeInsets.all(10),
+                      decoration: BoxDecoration(
+                        color: AppColors.amberSoft,
+                        borderRadius: BorderRadius.circular(12),
+                      ),
+                      child: const Row(
+                        children: [
+                          Icon(Icons.auto_awesome_rounded,
+                              color: AppColors.amberCard, size: 18),
+                          SizedBox(width: 8),
+                          Expanded(
+                            child: Text(
+                              'Şənbə açıq sarı, Bazar tünd sarı çərçivə ilə göstərilir. Xüsusi günlər bənövşəyi rəngdə qalır.',
+                              style: TextStyle(
+                                fontSize: 12,
+                                color: AppColors.amberCard,
+                                fontWeight: FontWeight.w600,
+                              ),
                             ),
                           ),
-                        ),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(height: 12),
+                    const Text(
+                      'Xüsusi günlər (bayram / qeyri-adi günlər varsa işarələyin):',
+                      style:
+                          TextStyle(fontSize: 13, fontWeight: FontWeight.w700),
+                    ),
+                    const SizedBox(height: 8),
+                    Wrap(
+                      spacing: 6,
+                      runSpacing: 6,
+                      children: List.generate(daysCount, (idx) {
+                        final d = idx + 1;
+                        final wd = DateTime(selYear, selMonth, d).weekday;
+                        final isSat = wd == DateTime.saturday;
+                        final isSun = wd == DateTime.sunday;
+                        final isSpec = selectedSpecial.contains(d);
+                        return InkWell(
+                          borderRadius: BorderRadius.circular(8),
+                          onTap: () => setSheet(() {
+                            isSpec
+                                ? selectedSpecial.remove(d)
+                                : selectedSpecial.add(d);
+                          }),
+                          child: Container(
+                            width: 38,
+                            height: 34,
+                            alignment: Alignment.center,
+                            decoration: BoxDecoration(
+                              color: isSpec ? AppColors.purple : context.cardBg,
+                              borderRadius: BorderRadius.circular(8),
+                              border: Border.all(
+                                color: isSpec
+                                    ? AppColors.purple
+                                    : isSat
+                                        ? const Color(0xFFFACC15)
+                                        : isSun
+                                            ? const Color(0xFFB45309)
+                                            : context.softBorder,
+                                width: (isSat || isSun) ? 2.0 : 1,
+                              ),
+                            ),
+                            child: Text(
+                              '$d',
+                              style: TextStyle(
+                                fontSize: 12.5,
+                                fontWeight: FontWeight.w700,
+                                color: isSpec
+                                    ? Colors.white
+                                    : context.primaryText,
+                              ),
+                            ),
+                          ),
+                        );
+                      }),
+                    ),
+                    const SizedBox(height: 14),
+                    DropdownButtonFormField<int>(
+                      initialValue: restDays,
+                      decoration: const InputDecoration(
+                        labelText: 'Minimum istirahət intervalı',
+                      ),
+                      items: const [
+                        DropdownMenuItem(
+                            value: 0,
+                            child: Text('İstirahət məhdudiyyəti yoxdur')),
+                        DropdownMenuItem(
+                            value: 1, child: Text('Minimum 1 gün istirahət')),
+                        DropdownMenuItem(
+                            value: 2, child: Text('Minimum 2 gün istirahət')),
+                        DropdownMenuItem(
+                            value: 3, child: Text('Minimum 3 gün istirahət')),
                       ],
+                      onChanged: (v) {
+                        if (v != null) setSheet(() => restDays = v);
+                      },
                     ),
-                  ),
-                  const SizedBox(height: 12),
-                  const Text(
-                    'Xüsusi günlər (bayram / qeyri-adi günlər varsa işarələyin):',
-                    style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700),
-                  ),
-                  const SizedBox(height: 8),
-                  Wrap(
-                    spacing: 6,
-                    runSpacing: 6,
-                    children: List.generate(daysCount, (idx) {
-                      final d = idx + 1;
-                      final isWk = AzDates.isWeekend(year, month, d);
-                      final isSpec = selectedSpecial.contains(d);
-                      return InkWell(
-                        borderRadius: BorderRadius.circular(8),
-                        onTap: () => setSheet(() {
-                          isSpec
-                              ? selectedSpecial.remove(d)
-                              : selectedSpecial.add(d);
-                        }),
-                        child: Container(
-                          width: 38,
-                          height: 34,
-                          alignment: Alignment.center,
-                          decoration: BoxDecoration(
-                            color: isSpec
-                                ? AppColors.purple
-                                : context.cardBg,
-                            borderRadius: BorderRadius.circular(8),
-                            border: Border.all(
-                              color: isWk
-                                  ? AppColors.amber
-                                  : context.softBorder,
-                              width: isWk ? 1.8 : 1,
-                            ),
+                    const SizedBox(height: 10),
+                    TextField(
+                      controller: noteCtrl,
+                      maxLines: 2,
+                      decoration: const InputDecoration(labelText: 'Elan qeydi'),
+                    ),
+                    const SizedBox(height: 16),
+                    ElevatedButton(
+                      onPressed: () {
+                        final sortedSpec = selectedSpecial.toList()..sort();
+                        state.updateScheduleConfig(
+                          cfg.copyWith(
+                            noSpecialDays: sortedSpec.isEmpty,
+                            specialDays: sortedSpec,
+                            minRestDays: restDays,
                           ),
-                          child: Text(
-                            '$d',
-                            style: TextStyle(
-                              fontSize: 12.5,
-                              fontWeight: FontWeight.w700,
-                              color: isSpec ? Colors.white : context.primaryText,
-                            ),
-                          ),
-                        ),
-                      );
-                    }),
-                  ),
-                  const SizedBox(height: 14),
-                  DropdownButtonFormField<int>(
-                    initialValue: restDays,
-                    decoration: const InputDecoration(
-                      labelText: 'Minimum istirahət intervalı',
+                        );
+                        state.createAnnouncement(
+                          roomId: room.id,
+                          title:
+                              '${AzDates.monthYear(selYear, selMonth)} növbə cədvəli elanı',
+                          body: noteCtrl.text,
+                          isMonthlySchedule: true,
+                          targetYear: selYear,
+                          targetMonth: selMonth,
+                        );
+                        Navigator.pop(ctx);
+                        onToast(
+                            'Növbə elanı yerləşdirildi və iştirakçılara göndərildi!');
+                      },
+                      style: ElevatedButton.styleFrom(
+                        backgroundColor: AppColors.teal,
+                        minimumSize: const Size(double.infinity, 50),
+                      ),
+                      child: const Text(
+                        'Elanı yerləşdir',
+                        style: TextStyle(
+                            fontSize: 16, fontWeight: FontWeight.w700),
+                      ),
                     ),
-                    items: const [
-                      DropdownMenuItem(value: 0, child: Text('İstirahət məhdudiyyəti yoxdur')),
-                      DropdownMenuItem(value: 1, child: Text('Minimum 1 gün istirahət')),
-                      DropdownMenuItem(value: 2, child: Text('Minimum 2 gün istirahət')),
-                      DropdownMenuItem(value: 3, child: Text('Minimum 3 gün istirahət')),
-                    ],
-                    onChanged: (v) {
-                      if (v != null) setSheet(() => restDays = v);
-                    },
-                  ),
-                  const SizedBox(height: 10),
-                  TextField(
-                    controller: noteCtrl,
-                    maxLines: 2,
-                    decoration: const InputDecoration(labelText: 'Elan qeydi'),
-                  ),
-                  const SizedBox(height: 16),
-                  ElevatedButton(
-                    onPressed: () {
-                      final sortedSpec = selectedSpecial.toList()..sort();
-                      state.updateScheduleConfig(
-                        cfg.copyWith(
-                          noSpecialDays: sortedSpec.isEmpty,
-                          specialDays: sortedSpec,
-                          minRestDays: restDays,
-                        ),
-                      );
-                      state.createAnnouncement(
-                        roomId: room.id,
-                        title: '${AzDates.monthYear(year, month)} növbə cədvəli elanı',
-                        body: noteCtrl.text,
-                        isMonthlySchedule: true,
-                        targetYear: year,
-                        targetMonth: month,
-                      );
-                      Navigator.pop(ctx);
-                      onToast('Növbə elanı yerləşdirildi və iştirakçılara göndərildi!');
-                    },
-                    style: ElevatedButton.styleFrom(
-                      backgroundColor: AppColors.teal,
-                      minimumSize: const Size(double.infinity, 50),
-                    ),
-                    child: const Text(
-                      'Elanı yerləşdir',
-                      style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
-                    ),
-                  ),
-                ],
+                  ],
+                ),
               ),
             ),
-          ),
-        ),
+          );
+        },
       ),
     );
   }
@@ -882,6 +984,22 @@ class _AnnouncementCardState extends State<_AnnouncementCard> {
             ],
           ),
           const SizedBox(height: 10),
+          if (!ann.isMonthlySchedule) ...[
+            Padding(
+              padding: const EdgeInsets.only(bottom: 6),
+              child: StatusPill(
+                text: ann.isPermanent
+                    ? 'Daimi'
+                    : '${ann.durationDays ?? 30} gün aktiv',
+                bgColor: ann.isPermanent
+                    ? AppColors.greenSoft
+                    : context.tintBlueBg,
+                textColor: ann.isPermanent
+                    ? AppColors.green
+                    : AppColors.primaryBlue,
+              ),
+            ),
+          ],
           if (ann.isMonthlySchedule) ...[
             StatusPill(
               text: 'Yeni ayın növbə elanı',
@@ -950,31 +1068,54 @@ class _AnnouncementCardState extends State<_AnnouncementCard> {
             ),
           ],
           const SizedBox(height: 10),
-          InkWell(
-            onTap: () => setState(() => _showComments = !_showComments),
-            child: Row(
-              children: [
-                Icon(Icons.chat_bubble_outline_rounded,
-                    size: 16, color: context.mutedText),
-                const SizedBox(width: 6),
-                Text(
-                  '${ann.comments.length} rəy',
-                  style: const TextStyle(
-                    fontSize: 12.5,
-                    fontWeight: FontWeight.w600,
-                    color: AppColors.primaryBlue,
+          Row(
+            children: [
+              InkWell(
+                onTap: () => setState(() => _showComments = !_showComments),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(Icons.chat_bubble_outline_rounded,
+                        size: 16, color: context.mutedText),
+                    const SizedBox(width: 6),
+                    Text(
+                      '${ann.comments.length} rəy',
+                      style: const TextStyle(
+                        fontSize: 12.5,
+                        fontWeight: FontWeight.w600,
+                        color: AppColors.primaryBlue,
+                      ),
+                    ),
+                    Icon(
+                      _showComments
+                          ? Icons.keyboard_arrow_up_rounded
+                          : Icons.keyboard_arrow_down_rounded,
+                      size: 18,
+                      color: context.mutedText,
+                    ),
+                  ],
+                ),
+              ),
+              const Spacer(),
+              if (!ann.isMonthlySchedule &&
+                  ann.authorId != state.currentUserId &&
+                  author != null)
+                TextButton.icon(
+                  style: TextButton.styleFrom(
+                    visualDensity: VisualDensity.compact,
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
                   ),
+                  onPressed: () => Navigator.of(context).push(
+                    MaterialPageRoute(
+                      builder: (_) => ChatScreen(otherUserId: author.id),
+                    ),
+                  ),
+                  icon: const Icon(Icons.send_rounded, size: 15),
+                  label: const Text('Mesaj göndər',
+                      style: TextStyle(fontSize: 12)),
                 ),
-                const Spacer(),
-                Icon(
-                  _showComments
-                      ? Icons.keyboard_arrow_up_rounded
-                      : Icons.keyboard_arrow_down_rounded,
-                  size: 18,
-                  color: context.mutedText,
-                ),
-              ],
-            ),
+            ],
           ),
           if (_showComments) ...[
             const Divider(height: 18),
@@ -1409,6 +1550,10 @@ class _ScheduleTab extends StatelessWidget {
         ),
         const SizedBox(height: 14),
 
+        // Public "Növbə saatları" panel (visible to ALL members; owner-only editor)
+        _buildPublicShiftHoursCard(context, state, uid),
+        const SizedBox(height: 14),
+
         // Personal Availability Voting
         if (!isInvisibleAdmin) ...[
           Container(
@@ -1449,7 +1594,7 @@ class _ScheduleTab extends StatelessWidget {
                 Text(
                   myAvail.isConfirmed
                       ? 'Seçiminiz təsdiqlənib və otaq sahibinə göndərilib. Cədvəl dərc olunana qədər geri götürüb redaktə edə bilərsiniz.'
-                      : 'Günə toxunaraq "Çıxa bilirəm" (yaşıl) / "Çıxa bilmirəm" (qırmızı) seçin, sonra "Təsdiqlə və Göndər" düyməsini sıxın.',
+                      : '1-ci toxunuş: yaşıl (Gəlirəm), 2-ci toxunuş: qırmızı (Gələ bilmirəm), 3-cü toxunuş: boş vəziyyət. Şənbə açıq sarı, Bazar tünd sarı çərçivəlidir.',
                   style: TextStyle(fontSize: 12, color: context.mutedText),
                 ),
                 const SizedBox(height: 10),
@@ -1505,7 +1650,9 @@ class _ScheduleTab extends StatelessWidget {
                   children: List.generate(daysCount, (idx) {
                     final day = idx + 1;
                     final status = myAvail.dayStatuses[day];
-                    final isWk = AzDates.isWeekend(year, month, day);
+                    final wd = DateTime(year, month, day).weekday;
+                    final isSat = wd == DateTime.saturday;
+                    final isSun = wd == DateTime.sunday;
                     final isSpec = config.specialDays.contains(day);
                     Color bg;
                     Color fg;
@@ -1521,18 +1668,26 @@ class _ScheduleTab extends StatelessWidget {
                           : const Color(0xFFF0F3F8);
                       fg = context.primaryText;
                     }
+                    final Color borderCol = isSpec
+                        ? AppColors.purple
+                        : isSat
+                            ? const Color(0xFFFACC15)
+                            : isSun
+                                ? const Color(0xFFB45309)
+                                : Colors.transparent;
+                    final double borderW =
+                        (isSpec || isSat || isSun) ? 2.0 : 0;
                     return InkWell(
                       borderRadius: BorderRadius.circular(10),
                       onTap: !canEditMyAvail
                           ? null
                           : () {
-                              state.setDayAvailability(
+                              state.cycleDayAvailability(
                                 roomId: room.id,
                                 userId: uid,
                                 year: year,
                                 month: month,
                                 day: day,
-                                canWork: status != true,
                               );
                             },
                       child: Opacity(
@@ -1544,12 +1699,8 @@ class _ScheduleTab extends StatelessWidget {
                             color: bg,
                             borderRadius: BorderRadius.circular(10),
                             border: Border.all(
-                              color: isSpec
-                                  ? AppColors.purple
-                                  : isWk
-                                      ? AppColors.amber
-                                      : Colors.transparent,
-                              width: (isSpec || isWk) ? 1.6 : 0,
+                              color: borderCol,
+                              width: borderW,
                             ),
                           ),
                           alignment: Alignment.center,
@@ -1801,6 +1952,9 @@ class _ScheduleTab extends StatelessWidget {
                     children: List.generate(daysCount, (idx) {
                       final d = idx + 1;
                       final active = config.specialDays.contains(d);
+                      final wd = DateTime(year, month, d).weekday;
+                      final isSat = wd == DateTime.saturday;
+                      final isSun = wd == DateTime.sunday;
                       return InkWell(
                         onTap: () {
                           final list = List<int>.from(config.specialDays);
@@ -1816,6 +1970,16 @@ class _ScheduleTab extends StatelessWidget {
                           decoration: BoxDecoration(
                             color: active ? AppColors.purple : context.cardBg,
                             borderRadius: BorderRadius.circular(8),
+                            border: Border.all(
+                              color: active
+                                  ? AppColors.purple
+                                  : isSat
+                                      ? const Color(0xFFFACC15)
+                                      : isSun
+                                          ? const Color(0xFFB45309)
+                                          : context.softBorder,
+                              width: (isSat || isSun) ? 1.8 : 1,
+                            ),
                           ),
                           child: Text(
                             '$d',
@@ -2270,6 +2434,486 @@ class _ScheduleTab extends StatelessWidget {
           ),
         ],
       ],
+    );
+  }
+
+  Widget _buildPublicShiftHoursCard(
+    BuildContext context,
+    AppState state,
+    String uid,
+  ) {
+    final isOwnerOnly = room.ownerId == uid || state.isCurrentAdmin;
+    final cfg = room.shiftHoursConfig ??
+        RoomShiftHoursConfig(
+          panelTitle: '${AzDates.monthYear(year, month)} üzrə növbə saatları',
+          weekdayStart: room.shiftKind.defaultStart,
+          weekdayEnd: room.shiftKind.defaultEnd,
+          saturdayStart: room.shiftKind.defaultStart,
+          saturdayEnd: room.shiftKind.defaultEnd,
+          sundayStart: room.shiftKind.defaultStart,
+          sundayEnd: room.shiftKind.defaultEnd,
+        );
+
+    return Container(
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: context.cardBg,
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: context.softBorder),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              const Icon(Icons.schedule_rounded,
+                  color: AppColors.primaryBlue, size: 20),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  cfg.panelTitle.isNotEmpty
+                      ? cfg.panelTitle
+                      : '${AzDates.monthYear(year, month)} üzrə növbə saatları',
+                  style: TextStyle(
+                    fontSize: 15,
+                    fontWeight: FontWeight.w800,
+                    color: context.primaryText,
+                  ),
+                ),
+              ),
+              if (isOwnerOnly)
+                TextButton.icon(
+                  onPressed: () => _openShiftHoursEditorSheet(context, cfg),
+                  icon: const Icon(Icons.edit_outlined, size: 16),
+                  label:
+                      const Text('Redaktə et', style: TextStyle(fontSize: 12)),
+                  style: TextButton.styleFrom(
+                    visualDensity: VisualDensity.compact,
+                    padding: const EdgeInsets.symmetric(horizontal: 8),
+                  ),
+                ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          _shiftHoursRow(
+            context,
+            label: 'Adi günlər',
+            time: '${cfg.weekdayStart} – ${cfg.weekdayEnd}',
+            range: cfg.weekdayDateRange,
+            accent: AppColors.primaryBlue,
+          ),
+          _shiftHoursRow(
+            context,
+            label: 'Şənbə',
+            time: '${cfg.saturdayStart} – ${cfg.saturdayEnd}',
+            range: cfg.saturdayDateRange,
+            accent: const Color(0xFFFACC15),
+          ),
+          _shiftHoursRow(
+            context,
+            label: 'Bazar',
+            time: '${cfg.sundayStart} – ${cfg.sundayEnd}',
+            range: cfg.sundayDateRange,
+            accent: const Color(0xFFB45309),
+          ),
+          if (cfg.specialEntries.isNotEmpty) ...[
+            const Divider(height: 14),
+            const Text(
+              'Xüsusi günlər (tarix və il ilə):',
+              style: TextStyle(
+                fontSize: 12,
+                fontWeight: FontWeight.w700,
+                color: AppColors.purple,
+              ),
+            ),
+            const SizedBox(height: 6),
+            ...cfg.specialEntries.map((entry) {
+              final dt = DateTime.tryParse(entry.dateIso);
+              final formattedDate = dt != null
+                  ? '${dt.day.toString().padLeft(2, '0')}.${dt.month.toString().padLeft(2, '0')}.${dt.year}'
+                  : entry.dateIso;
+              return Padding(
+                padding: const EdgeInsets.only(bottom: 4),
+                child: Row(
+                  children: [
+                    Container(
+                      width: 8,
+                      height: 8,
+                      margin: const EdgeInsets.only(right: 8),
+                      decoration: const BoxDecoration(
+                        color: AppColors.purple,
+                        shape: BoxShape.circle,
+                      ),
+                    ),
+                    Expanded(
+                      child: Text(
+                        '$formattedDate${entry.label.isNotEmpty ? ' (${entry.label})' : ''}',
+                        style: const TextStyle(
+                            fontSize: 12.5, fontWeight: FontWeight.w600),
+                      ),
+                    ),
+                    Text(
+                      '${entry.startTime} – ${entry.endTime}',
+                      style: const TextStyle(
+                        fontSize: 12.5,
+                        fontWeight: FontWeight.w700,
+                        color: AppColors.purple,
+                      ),
+                    ),
+                  ],
+                ),
+              );
+            }),
+          ],
+        ],
+      ),
+    );
+  }
+
+  Widget _shiftHoursRow(
+    BuildContext context, {
+    required String label,
+    required String time,
+    required String range,
+    required Color accent,
+  }) {
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 6),
+      child: Row(
+        children: [
+          Container(
+            width: 10,
+            height: 10,
+            margin: const EdgeInsets.only(right: 8),
+            decoration: BoxDecoration(
+              color: Colors.transparent,
+              shape: BoxShape.circle,
+              border: Border.all(color: accent, width: 2.2),
+            ),
+          ),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  label,
+                  style: const TextStyle(
+                      fontSize: 13, fontWeight: FontWeight.w700),
+                ),
+                if (range.isNotEmpty)
+                  Text(
+                    range,
+                    style: TextStyle(fontSize: 11, color: context.mutedText),
+                  ),
+              ],
+            ),
+          ),
+          Text(
+            time,
+            style: TextStyle(
+              fontSize: 13,
+              fontWeight: FontWeight.w700,
+              color: context.primaryText,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  void _openShiftHoursEditorSheet(
+    BuildContext context,
+    RoomShiftHoursConfig initial,
+  ) {
+    final state = context.read<AppState>();
+    final titleCtrl = TextEditingController(text: initial.panelTitle);
+    final wStartCtrl = TextEditingController(text: initial.weekdayStart);
+    final wEndCtrl = TextEditingController(text: initial.weekdayEnd);
+    final wRangeCtrl = TextEditingController(text: initial.weekdayDateRange);
+    final satStartCtrl = TextEditingController(text: initial.saturdayStart);
+    final satEndCtrl = TextEditingController(text: initial.saturdayEnd);
+    final satRangeCtrl = TextEditingController(text: initial.saturdayDateRange);
+    final sunStartCtrl = TextEditingController(text: initial.sundayStart);
+    final sunEndCtrl = TextEditingController(text: initial.sundayEnd);
+    final sunRangeCtrl = TextEditingController(text: initial.sundayDateRange);
+    final specials = List<SpecialShiftHourEntry>.from(initial.specialEntries);
+
+    showModalBottomSheet(
+      context: context,
+      isScrollControlled: true,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setSheet) => SafeArea(
+          child: Padding(
+            padding: EdgeInsets.fromLTRB(
+              18,
+              18,
+              18,
+              MediaQuery.of(ctx).viewInsets.bottom + 20,
+            ),
+            child: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  const Text(
+                    'Növbə Saatları Panelini İdarə Et',
+                    style: TextStyle(fontSize: 17.5, fontWeight: FontWeight.w800),
+                  ),
+                  const SizedBox(height: 10),
+                  TextField(
+                    controller: titleCtrl,
+                    decoration: const InputDecoration(
+                      labelText: 'Panelin adı (hamıda görünür)',
+                      hintText: 'Məs: Fevral ayı üzrə növbə saatları',
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  const Text('Adi günlər',
+                      style: TextStyle(fontWeight: FontWeight.w700)),
+                  const SizedBox(height: 6),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: TextField(
+                          controller: wStartCtrl,
+                          decoration:
+                              const InputDecoration(labelText: 'Başlama'),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: TextField(
+                          controller: wEndCtrl,
+                          decoration: const InputDecoration(labelText: 'Bitmə'),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 6),
+                  TextField(
+                    controller: wRangeCtrl,
+                    decoration: const InputDecoration(
+                      labelText: 'Tarix aralığı (opsional)',
+                      hintText: 'Məs: 01.02.2027 – 28.02.2027',
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  const Text('Şənbə',
+                      style: TextStyle(fontWeight: FontWeight.w700)),
+                  const SizedBox(height: 6),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: TextField(
+                          controller: satStartCtrl,
+                          decoration:
+                              const InputDecoration(labelText: 'Başlama'),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: TextField(
+                          controller: satEndCtrl,
+                          decoration: const InputDecoration(labelText: 'Bitmə'),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 6),
+                  TextField(
+                    controller: satRangeCtrl,
+                    decoration: const InputDecoration(
+                      labelText: 'Tarix aralığı (opsional)',
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  const Text('Bazar',
+                      style: TextStyle(fontWeight: FontWeight.w700)),
+                  const SizedBox(height: 6),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: TextField(
+                          controller: sunStartCtrl,
+                          decoration:
+                              const InputDecoration(labelText: 'Başlama'),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: TextField(
+                          controller: sunEndCtrl,
+                          decoration: const InputDecoration(labelText: 'Bitmə'),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 6),
+                  TextField(
+                    controller: sunRangeCtrl,
+                    decoration: const InputDecoration(
+                      labelText: 'Tarix aralığı (opsional)',
+                    ),
+                  ),
+                  const SizedBox(height: 14),
+                  Row(
+                    children: [
+                      const Expanded(
+                        child: Text(
+                          'Xüsusi gün saatları (tarix & il ilə)',
+                          style: TextStyle(
+                            fontWeight: FontWeight.w700,
+                            color: AppColors.purple,
+                          ),
+                        ),
+                      ),
+                      TextButton.icon(
+                        onPressed: () async {
+                          final picked = await showDatePicker(
+                            context: ctx,
+                            initialDate: DateTime(year, month, 1),
+                            firstDate: DateTime(2025),
+                            lastDate: DateTime(2035),
+                          );
+                          if (picked == null || !ctx.mounted) return;
+                          final sCtrl = TextEditingController(text: '09:00');
+                          final eCtrl = TextEditingController(text: '18:00');
+                          final lCtrl = TextEditingController();
+                          final ok = await showDialog<bool>(
+                            context: ctx,
+                            builder: (dCtx) => AlertDialog(
+                              title: Text(
+                                '${picked.day.toString().padLeft(2, '0')}.${picked.month.toString().padLeft(2, '0')}.${picked.year}',
+                              ),
+                              content: Column(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  TextField(
+                                    controller: lCtrl,
+                                    decoration: const InputDecoration(
+                                        labelText: 'Qeyd / bayram adı'),
+                                  ),
+                                  const SizedBox(height: 8),
+                                  Row(
+                                    children: [
+                                      Expanded(
+                                        child: TextField(
+                                          controller: sCtrl,
+                                          decoration: const InputDecoration(
+                                              labelText: 'Başlama'),
+                                        ),
+                                      ),
+                                      const SizedBox(width: 8),
+                                      Expanded(
+                                        child: TextField(
+                                          controller: eCtrl,
+                                          decoration: const InputDecoration(
+                                              labelText: 'Bitmə'),
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ],
+                              ),
+                              actions: [
+                                TextButton(
+                                  onPressed: () => Navigator.pop(dCtx, false),
+                                  child: const Text('Ləğv et'),
+                                ),
+                                ElevatedButton(
+                                  onPressed: () => Navigator.pop(dCtx, true),
+                                  style: ElevatedButton.styleFrom(
+                                      minimumSize: const Size(90, 40)),
+                                  child: const Text('Əlavə et'),
+                                ),
+                              ],
+                            ),
+                          );
+                          if (ok == true) {
+                            final iso =
+                                '${picked.year.toString().padLeft(4, '0')}-${picked.month.toString().padLeft(2, '0')}-${picked.day.toString().padLeft(2, '0')}';
+                            setSheet(() {
+                              specials.add(SpecialShiftHourEntry(
+                                id: 'sh_${DateTime.now().millisecondsSinceEpoch}',
+                                dateIso: iso,
+                                startTime: sCtrl.text.trim().isEmpty
+                                    ? '09:00'
+                                    : sCtrl.text.trim(),
+                                endTime: eCtrl.text.trim().isEmpty
+                                    ? '18:00'
+                                    : eCtrl.text.trim(),
+                                label: lCtrl.text.trim(),
+                              ));
+                            });
+                          }
+                        },
+                        icon: const Icon(Icons.add_rounded, size: 17),
+                        label: const Text('Əlavə et'),
+                      ),
+                    ],
+                  ),
+                  ...specials.map((sp) {
+                    return ListTile(
+                      dense: true,
+                      contentPadding: EdgeInsets.zero,
+                      title: Text(
+                          '${sp.dateIso}${sp.label.isNotEmpty ? ' • ${sp.label}' : ''}'),
+                      subtitle: Text('${sp.startTime} – ${sp.endTime}'),
+                      trailing: IconButton(
+                        icon: const Icon(Icons.delete_outline,
+                            size: 19, color: AppColors.red),
+                        onPressed: () => setSheet(() =>
+                            specials.removeWhere((x) => x.id == sp.id)),
+                      ),
+                    );
+                  }),
+                  const SizedBox(height: 14),
+                  ElevatedButton.icon(
+                    onPressed: () {
+                      final updated = RoomShiftHoursConfig(
+                        panelTitle: titleCtrl.text.trim().isEmpty
+                            ? '${AzDates.monthYear(year, month)} üzrə növbə saatları'
+                            : titleCtrl.text.trim(),
+                        weekdayStart: wStartCtrl.text.trim().isEmpty
+                            ? '09:00'
+                            : wStartCtrl.text.trim(),
+                        weekdayEnd: wEndCtrl.text.trim().isEmpty
+                            ? '18:00'
+                            : wEndCtrl.text.trim(),
+                        weekdayDateRange: wRangeCtrl.text.trim(),
+                        saturdayStart: satStartCtrl.text.trim().isEmpty
+                            ? '09:00'
+                            : satStartCtrl.text.trim(),
+                        saturdayEnd: satEndCtrl.text.trim().isEmpty
+                            ? '18:00'
+                            : satEndCtrl.text.trim(),
+                        saturdayDateRange: satRangeCtrl.text.trim(),
+                        sundayStart: sunStartCtrl.text.trim().isEmpty
+                            ? '09:00'
+                            : sunStartCtrl.text.trim(),
+                        sundayEnd: sunEndCtrl.text.trim().isEmpty
+                            ? '18:00'
+                            : sunEndCtrl.text.trim(),
+                        sundayDateRange: sunRangeCtrl.text.trim(),
+                        specialEntries: specials,
+                      );
+                      state.updateRoomShiftHoursConfig(room.id, updated);
+                      Navigator.pop(ctx);
+                      onToast('Növbə saatları paneli yeniləndi!');
+                    },
+                    icon: const Icon(Icons.save_rounded),
+                    label: const Text('Yadda saxla'),
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: AppColors.teal,
+                      minimumSize: const Size(double.infinity, 48),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
     );
   }
 

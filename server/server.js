@@ -16,6 +16,7 @@ const {
 const PORT = Number(process.env.PORT || 8080);
 const DATABASE_ID = process.env.FIRESTORE_DATABASE_ID || 'novbe-db';
 const SECRET = process.env.JWT_SECRET || crypto.randomBytes(32).toString('hex');
+const DEFAULT_ROLES = ['Həkim', 'Tibb bacısı', 'Porter', 'Sanitar', 'Digər'];
 
 const db = new Firestore({ databaseId: DATABASE_ID });
 const app = express();
@@ -209,7 +210,9 @@ app.post('/api/auth/register', async (req, res) => {
     const fn = String(firstName).trim();
     const ln = String(lastName).trim();
     const em = String(email).trim().toLowerCase();
+    const sp = String(specialty).trim();
     if (!fn || !ln) return res.status(400).json({ error: 'Ad və soyad daxil edin.' });
+    if (!sp) return res.status(400).json({ error: 'Vəzifə (ixtisas) seçilməsi məcburidir.' });
     if (String(password).length < 4) return res.status(400).json({ error: 'Parol ən azı 4 simvol olmalıdır.' });
 
     const usersSnap = await db.collection('users').get();
@@ -366,6 +369,7 @@ app.get('/api/bootstrap', requireAuth, async (req, res) => {
     res.json({
       serverTime: new Date().toISOString(),
       departments: meta.departments || DEFAULT_DEPARTMENTS,
+      roles: meta.roles || DEFAULT_ROLES,
       avatarLibrary: meta.avatarLibrary || DEFAULT_AVATARS,
       platformRules: meta.platformRules || '',
       users: users.map(sanitizeUser),
@@ -405,15 +409,77 @@ function hasSubPerm(user, perm) {
 
 // ---------- Profile & Privacy ----------
 app.patch('/api/me', requireAuth, async (req, res) => {
-  const allowed = ['firstName', 'lastName', 'phone', 'specialty', 'facility', 'department', 'avatarId', 'profileImageBase64', 'messagePrivacy', 'blockedUserIds'];
+  const allowed = [
+    'firstName', 'lastName', 'phone', 'specialty', 'facility', 'department',
+    'avatarId', 'profileImageBase64', 'messagePrivacy', 'blockedUserIds',
+    'roomColorOverrides', 'personalShiftAlarms', 'personalAlarmsEnabled',
+  ];
   const patch = {};
   for (const k of allowed) {
     if (req.body[k] !== undefined) patch[k] = req.body[k];
+  }
+  if (patch.specialty !== undefined && !String(patch.specialty).trim()) {
+    return res.status(400).json({ error: 'Vəzifə sahəsi boş ola bilməz.' });
   }
   await db.collection('users').doc(req.user.id).set(patch, { merge: true });
   broadcast({ type: 'sync', scope: 'users' });
   const updated = (await db.collection('users').doc(req.user.id).get()).data();
   res.json({ user: sanitizeUser(updated) });
+});
+
+app.delete('/api/notifications/:id', requireAuth, async (req, res) => {
+  try {
+    const ref = db.collection('notifications').doc(req.params.id);
+    const snap = await ref.get();
+    if (!snap.exists) return res.json({ ok: true });
+    if (snap.data().recipientId !== req.user.id && !req.user.isAdmin) {
+      return res.status(403).json({ error: 'İcazəniz yoxdur.' });
+    }
+    await ref.delete();
+    broadcast({ type: 'sync', scope: 'notifications' });
+    res.json({ ok: true });
+  } catch (e) {
+    console.error('delete notification error', e);
+    res.status(500).json({ error: 'Bildiriş silinmədi.' });
+  }
+});
+
+app.delete('/api/admin/users/:id', requireAuth, async (req, res) => {
+  try {
+    if (!req.user.isAdmin) {
+      return res.status(403).json({ error: 'Yalnız Baş Admin istifadəçini silə bilər.' });
+    }
+    const targetId = req.params.id;
+    const ref = db.collection('users').doc(targetId);
+    const snap = await ref.get();
+    if (!snap.exists) return res.status(404).json({ error: 'İstifadəçi tapılmadı.' });
+    if (snap.data().isAdmin) {
+      return res.status(403).json({ error: 'Baş Admin hesabı silinə bilməz.' });
+    }
+    await ref.delete();
+    // Clean user out of all rooms
+    const roomsSnap = await db.collection('rooms').get();
+    const batch = db.batch();
+    for (const d of roomsSnap.docs) {
+      const r = d.data();
+      const hasAny = (r.memberIds || []).includes(targetId) ||
+        (r.moderatorIds || []).includes(targetId) ||
+        (r.blockedUserIds || []).includes(targetId);
+      if (hasAny) {
+        batch.update(d.ref, {
+          memberIds: (r.memberIds || []).filter((id) => id !== targetId),
+          moderatorIds: (r.moderatorIds || []).filter((id) => id !== targetId),
+          blockedUserIds: (r.blockedUserIds || []).filter((id) => id !== targetId),
+        });
+      }
+    }
+    await batch.commit();
+    broadcast({ type: 'sync', scope: 'users' });
+    res.json({ ok: true });
+  } catch (e) {
+    console.error('admin delete user error', e);
+    res.status(500).json({ error: 'İstifadəçi silinmədi.' });
+  }
 });
 
 app.post('/api/me/change-password', requireAuth, async (req, res) => {
@@ -655,7 +721,7 @@ app.post('/api/sync/batch', requireAuth, async (req, res) => {
           return res.status(403).json({ error: 'İcazəniz yoxdur.' });
         }
         const patch = {};
-        for (const k of ['name', 'hospitalName', 'cityDistrict', 'category', 'rolePosition', 'note', 'shiftKind', 'avatarId', 'roomImageBase64', 'colorValue', 'iconKey', 'roomType', 'memberIds', 'moderatorIds', 'blockedUserIds', 'postToAnnouncements', 'reminderEnabled', 'reminderHoursBefore', 'reminderExactAt']) {
+        for (const k of ['name', 'hospitalName', 'cityDistrict', 'category', 'rolePosition', 'note', 'shiftKind', 'avatarId', 'roomImageBase64', 'colorValue', 'iconKey', 'roomType', 'memberIds', 'moderatorIds', 'blockedUserIds', 'postToAnnouncements', 'reminderEnabled', 'reminderHoursBefore', 'reminderExactAt', 'reminderRules', 'shiftHoursConfig']) {
           if (payload[k] !== undefined) patch[k] = payload[k];
         }
         if (payload.newPassword && payload.newPassword.trim()) {
@@ -743,6 +809,7 @@ app.post('/api/sync/batch', requireAuth, async (req, res) => {
         }
         const patch = {};
         if (me.isAdmin && payload.platformRules !== undefined) patch.platformRules = payload.platformRules;
+        if (me.isAdmin && Array.isArray(payload.roles)) patch.roles = payload.roles;
         if ((me.isAdmin || hasSubPerm(me, 'manageDepartments')) && payload.departments) patch.departments = payload.departments;
         if ((me.isAdmin || hasSubPerm(me, 'manageAvatars')) && payload.avatarLibrary) patch.avatarLibrary = payload.avatarLibrary;
         await db.collection('meta').doc('platform').set(patch, { merge: true });
@@ -1149,24 +1216,35 @@ app.post('/api/reminders/:id/accept-replacement', requireAuth, async (req, res) 
 setInterval(async () => {
   try {
     const rooms = await fetchCollection('rooms');
-    const enabledRooms = rooms.filter((r) => r.reminderEnabled);
+    const enabledRooms = rooms.filter((r) => r.reminderEnabled || (Array.isArray(r.reminderRules) && r.reminderRules.length > 0));
     if (enabledRooms.length === 0) return;
     const assignments = await fetchCollection('assignments');
     const now = new Date();
     let sent = 0;
     for (const room of enabledRooms) {
-      const exactTime = room.reminderExactAt ? new Date(room.reminderExactAt) : null;
-      const hoursBefore = Number(room.reminderHoursBefore ?? 2);
+      const rules = Array.isArray(room.reminderRules) && room.reminderRules.length > 0
+        ? room.reminderRules
+        : (room.reminderEnabled ? [{ id: 'legacy', daysBefore: 0, hoursBefore: Number(room.reminderHoursBefore ?? 2), exactAt: room.reminderExactAt || null }] : []);
+      if (rules.length === 0) continue;
+
       for (const a of assignments) {
         if (a.roomId !== room.id || !a.isPublished || !a.userId) continue;
         const shiftDt = shiftStartDateTime(a);
         if (shiftDt < now) continue; // skip past shifts
-        const triggerDt = exactTime
-          ? exactTime
-          : new Date(shiftDt.getTime() - hoursBefore * 3600 * 1000);
-        if (now >= triggerDt) {
-          const rec = await createAndSendShiftReminder(room, a, triggerDt.toISOString());
-          if (rec) sent++;
+        for (const rule of rules) {
+          const totalHours = Number(rule.daysBefore || 0) * 24 + Number(rule.hoursBefore || 0);
+          const triggerDt = rule.exactAt
+            ? new Date(rule.exactAt)
+            : new Date(shiftDt.getTime() - totalHours * 3600 * 1000);
+          if (now >= triggerDt) {
+            const keyRef = db.collection('shiftReminders').doc(`sr_${a.id}_${rule.id}`);
+            const exists = await keyRef.get();
+            if (!exists.exists) {
+              const rec = await createAndSendShiftReminder(room, a, triggerDt.toISOString());
+              await keyRef.set({ id: `sr_${a.id}_${rule.id}`, roomId: room.id, assignmentId: a.id, ruleId: rule.id, triggeredAt: now.toISOString(), status: 'meta_sent' });
+              if (rec) sent++;
+            }
+          }
         }
       }
     }

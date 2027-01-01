@@ -92,7 +92,7 @@ class _MyShiftsScreenState extends State<MyShiftsScreen> {
               ...shifts.map((s) {
                 final room = state.roomById(s.roomId);
                 final roomColor = room != null
-                    ? Color(room.colorValue)
+                    ? Color(state.roomColorForCurrentUser(room))
                     : AppColors.primaryBlue;
                 return Container(
                   margin: const EdgeInsets.only(bottom: 10),
@@ -115,7 +115,9 @@ class _MyShiftsScreenState extends State<MyShiftsScreen> {
                         size: 42,
                         imageBase64: room?.roomImageBase64,
                         avatar: state.avatarById(room?.avatarId),
-                        borderColorValue: room?.colorValue,
+                        borderColorValue: room != null
+                            ? state.roomColorForCurrentUser(room)
+                            : null,
                       ),
                       const SizedBox(width: 12),
                       Expanded(
@@ -220,6 +222,344 @@ class _MyShiftsScreenState extends State<MyShiftsScreen> {
     );
   }
 
+  void _showPersonalColorPickerSheet(BuildContext context) {
+    final state = context.read<AppState>();
+    final joinedRooms = state.myRooms();
+    showModalBottomSheet(
+      context: context,
+      isScrollControlled: true,
+      builder: (ctx) => Consumer<AppState>(
+        builder: (ctx, st, _) => SafeArea(
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(18, 18, 18, 24),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Text(
+                  'Şəxsi Otaq Rəngləri (Mənim növbələrim)',
+                  style: TextStyle(fontSize: 17, fontWeight: FontWeight.w800),
+                ),
+                const SizedBox(height: 4),
+                Text(
+                  'Seçdiyiniz rəng yalnız sizin "Növbələrim" təqviminizdə tətbiq olunur.',
+                  style: TextStyle(fontSize: 12.5, color: context.mutedText),
+                ),
+                const SizedBox(height: 14),
+                if (joinedRooms.isEmpty)
+                  const Padding(
+                    padding: EdgeInsets.symmetric(vertical: 16),
+                    child: Text('Hələ qoşulduğunuz otaq yoxdur.'),
+                  )
+                else
+                  Flexible(
+                    child: ListView(
+                      shrinkWrap: true,
+                      children: joinedRooms.map((r) {
+                        final currentVal = st.roomColorForCurrentUser(r);
+                        return Container(
+                          margin: const EdgeInsets.only(bottom: 12),
+                          padding: const EdgeInsets.all(12),
+                          decoration: BoxDecoration(
+                            color: context.cardBg,
+                            borderRadius: BorderRadius.circular(14),
+                            border: Border.all(
+                              color: Color(currentVal).withValues(alpha: 0.5),
+                            ),
+                          ),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Row(
+                                children: [
+                                  Container(
+                                    width: 12,
+                                    height: 12,
+                                    decoration: BoxDecoration(
+                                      color: Color(currentVal),
+                                      shape: BoxShape.circle,
+                                    ),
+                                  ),
+                                  const SizedBox(width: 8),
+                                  Expanded(
+                                    child: Text(
+                                      r.name,
+                                      style: const TextStyle(
+                                        fontWeight: FontWeight.w700,
+                                        fontSize: 14,
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                              const SizedBox(height: 10),
+                              Wrap(
+                                spacing: 8,
+                                runSpacing: 8,
+                                children: kRoomColorPalette.map((cv) {
+                                  final selected = cv == currentVal;
+                                  return GestureDetector(
+                                    onTap: () => st.setUserRoomColor(r.id, cv),
+                                    child: Container(
+                                      width: 28,
+                                      height: 28,
+                                      decoration: BoxDecoration(
+                                        color: Color(cv),
+                                        shape: BoxShape.circle,
+                                        border: selected
+                                            ? Border.all(
+                                                color: context.primaryText,
+                                                width: 2.5,
+                                              )
+                                            : null,
+                                      ),
+                                      child: selected
+                                          ? const Icon(
+                                              Icons.check_rounded,
+                                              size: 15,
+                                              color: Colors.white,
+                                            )
+                                          : null,
+                                    ),
+                                  );
+                                }).toList(),
+                              ),
+                            ],
+                          ),
+                        );
+                      }).toList(),
+                    ),
+                  ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  String _formatAlarmOffset(int totalHours) {
+    final days = totalHours ~/ 24;
+    final hours = totalHours % 24;
+    if (days == 0 && hours == 0) return 'Növbə başlayan anda';
+    final parts = <String>[];
+    if (days > 0) parts.add('$days gün');
+    if (hours > 0) parts.add('$hours saat');
+    return '${parts.join(' ')} əvvəl';
+  }
+
+  void _showPersonalAlarmSheet(BuildContext context) {
+    final state = context.read<AppState>();
+    final joinedRooms = state.myRooms();
+    String scopeKey = 'all';
+    int daysBefore = 0;
+    int hoursBefore = 5;
+
+    showModalBottomSheet(
+      context: context,
+      isScrollControlled: true,
+      builder: (ctx) => Consumer<AppState>(
+        builder: (ctx, st, _) {
+          final user = st.currentUser;
+          if (user == null) return const SizedBox.shrink();
+          return StatefulBuilder(
+            builder: (ctx, setSheet) => SafeArea(
+              child: Padding(
+                padding: EdgeInsets.fromLTRB(
+                  18,
+                  18,
+                  18,
+                  MediaQuery.of(ctx).viewInsets.bottom + 24,
+                ),
+                child: SingleChildScrollView(
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
+                        children: [
+                          const Icon(Icons.alarm_rounded,
+                              color: AppColors.primaryBlue),
+                          const SizedBox(width: 8),
+                          const Expanded(
+                            child: Text(
+                              'Şəxsi Növbə Alarmları',
+                              style: TextStyle(
+                                fontSize: 17,
+                                fontWeight: FontWeight.w800,
+                              ),
+                            ),
+                          ),
+                          Switch(
+                            value: user.personalAlarmsEnabled,
+                            activeTrackColor: AppColors.teal,
+                            onChanged: (v) =>
+                                st.togglePersonalAlarmsEnabled(v),
+                          ),
+                        ],
+                      ),
+                      Text(
+                        'Bütün otaqlar üçün ümumi və ya hər otaq üçün ayrı-ayrı zaman aralığı (0 gün daxil) qura bilərsiniz.',
+                        style:
+                            TextStyle(fontSize: 12, color: context.mutedText),
+                      ),
+                      const SizedBox(height: 12),
+                      DropdownButtonFormField<String>(
+                        initialValue: scopeKey,
+                        decoration:
+                            const InputDecoration(labelText: 'Otaq seçimi'),
+                        items: [
+                          const DropdownMenuItem(
+                            value: 'all',
+                            child: Text('Bütün otaqlar'),
+                          ),
+                          ...joinedRooms.map(
+                            (r) => DropdownMenuItem(
+                              value: r.id,
+                              child: Text(r.name),
+                            ),
+                          ),
+                        ],
+                        onChanged: (v) {
+                          if (v != null) setSheet(() => scopeKey = v);
+                        },
+                      ),
+                      const SizedBox(height: 10),
+                      Row(
+                        children: [
+                          Expanded(
+                            child: DropdownButtonFormField<int>(
+                              initialValue: daysBefore,
+                              decoration: const InputDecoration(
+                                  labelText: 'Gün əvvəl (0 daxil)'),
+                              items: List.generate(
+                                31,
+                                (i) => DropdownMenuItem(
+                                  value: i,
+                                  child: Text('$i gün'),
+                                ),
+                              ),
+                              onChanged: (v) {
+                                if (v != null) setSheet(() => daysBefore = v);
+                              },
+                            ),
+                          ),
+                          const SizedBox(width: 10),
+                          Expanded(
+                            child: DropdownButtonFormField<int>(
+                              initialValue: hoursBefore,
+                              decoration: const InputDecoration(
+                                  labelText: 'Saat əvvəl'),
+                              items: List.generate(
+                                24,
+                                (i) => DropdownMenuItem(
+                                  value: i,
+                                  child: Text('$i saat'),
+                                ),
+                              ),
+                              onChanged: (v) {
+                                if (v != null) setSheet(() => hoursBefore = v);
+                              },
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 12),
+                      SizedBox(
+                        width: double.infinity,
+                        child: ElevatedButton.icon(
+                          onPressed: () {
+                            final totalHours = daysBefore * 24 + hoursBefore;
+                            st.setPersonalShiftAlarm(
+                              scopeKey: scopeKey,
+                              totalHoursBefore: totalHours,
+                            );
+                            ScaffoldMessenger.of(context).showSnackBar(
+                              SnackBar(
+                                content: Text(
+                                  'Alarm quruldu: ${_formatAlarmOffset(totalHours)}',
+                                ),
+                              ),
+                            );
+                          },
+                          icon: const Icon(Icons.add_alarm_rounded, size: 18),
+                          label: const Text('Alarmı yadda saxla'),
+                          style: ElevatedButton.styleFrom(
+                            backgroundColor: AppColors.teal,
+                            minimumSize: const Size(0, 44),
+                          ),
+                        ),
+                      ),
+                      const SizedBox(height: 14),
+                      if (user.personalShiftAlarms.isNotEmpty) ...[
+                        const Text(
+                          'Qurulmuş şəxsi alarmlar:',
+                          style: TextStyle(
+                            fontSize: 13.5,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                        const SizedBox(height: 6),
+                        ...user.personalShiftAlarms.entries.map((e) {
+                          final label = e.key == 'all'
+                              ? 'Bütün otaqlar'
+                              : (st.roomById(e.key)?.name ?? e.key);
+                          return Container(
+                            margin: const EdgeInsets.only(bottom: 6),
+                            padding: const EdgeInsets.symmetric(
+                                horizontal: 12, vertical: 8),
+                            decoration: BoxDecoration(
+                              color: context.cardBg,
+                              borderRadius: BorderRadius.circular(12),
+                              border: Border.all(color: context.softBorder),
+                            ),
+                            child: Row(
+                              children: [
+                                const Icon(Icons.notifications_active_outlined,
+                                    size: 18, color: AppColors.teal),
+                                const SizedBox(width: 8),
+                                Expanded(
+                                  child: Column(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
+                                    children: [
+                                      Text(
+                                        label,
+                                        style: const TextStyle(
+                                            fontWeight: FontWeight.w700,
+                                            fontSize: 13),
+                                      ),
+                                      Text(
+                                        _formatAlarmOffset(e.value),
+                                        style: TextStyle(
+                                            fontSize: 12,
+                                            color: context.mutedText),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                                IconButton(
+                                  icon: const Icon(Icons.delete_outline,
+                                      size: 19, color: AppColors.red),
+                                  onPressed: () =>
+                                      st.removePersonalShiftAlarm(e.key),
+                                ),
+                              ],
+                            ),
+                          );
+                        }),
+                      ],
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          );
+        },
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final state = context.watch<AppState>();
@@ -235,7 +575,21 @@ class _MyShiftsScreenState extends State<MyShiftsScreen> {
     }
 
     return Scaffold(
-      appBar: AppBar(title: const Text('Növbələrim')),
+      appBar: AppBar(
+        title: const Text('Növbələrim'),
+        actions: [
+          IconButton(
+            tooltip: 'Şəxsi otaq rəngləri',
+            icon: const Icon(Icons.palette_outlined),
+            onPressed: () => _showPersonalColorPickerSheet(context),
+          ),
+          IconButton(
+            tooltip: 'Şəxsi növbə alarmları',
+            icon: const Icon(Icons.alarm_rounded),
+            onPressed: () => _showPersonalAlarmSheet(context),
+          ),
+        ],
+      ),
       body: ListView(
         padding: const EdgeInsets.fromLTRB(16, 6, 16, 24),
         children: [
@@ -343,6 +697,9 @@ class _MyShiftsScreenState extends State<MyShiftsScreen> {
                   itemBuilder: (_, idx) {
                     if (idx < firstWeekday - 1) return const SizedBox.shrink();
                     final day = idx - (firstWeekday - 1) + 1;
+                    final wd = DateTime(_year, _month, day).weekday;
+                    final isSat = wd == DateTime.saturday;
+                    final isSun = wd == DateTime.sunday;
                     final dayShifts = byDay[day] ?? [];
                     final isConflict = conflicts.containsKey(day);
                     final isSelected = _selectedDay == day;
@@ -351,8 +708,26 @@ class _MyShiftsScreenState extends State<MyShiftsScreen> {
                         ? state.roomById(dayShifts.first.roomId)
                         : null;
                     final primaryColor = primaryRoom != null
-                        ? Color(primaryRoom.colorValue)
+                        ? Color(state.roomColorForCurrentUser(primaryRoom))
                         : AppColors.primaryBlue;
+
+                    Border? cellBorder;
+                    if (isConflict) {
+                      cellBorder = Border.all(color: AppColors.red, width: 2.4);
+                    } else if (isSat) {
+                      // Saturday: light yellow border
+                      cellBorder = Border.all(
+                          color: const Color(0xFFFACC15), width: 1.8);
+                    } else if (isSun) {
+                      // Sunday: dark yellow / amber-gold border
+                      cellBorder = Border.all(
+                          color: const Color(0xFFB45309), width: 2.0);
+                    } else if (hasShift && !isSelected) {
+                      cellBorder = Border.all(
+                        color: primaryColor.withValues(alpha: 0.5),
+                        width: 1.2,
+                      );
+                    }
 
                     return InkWell(
                       borderRadius: BorderRadius.circular(24),
@@ -370,15 +745,7 @@ class _MyShiftsScreenState extends State<MyShiftsScreen> {
                                   : hasShift
                                       ? primaryColor.withValues(alpha: 0.16)
                                       : Colors.transparent,
-                          // STRICT REQUIREMENT: Red circle for conflicting shift days!
-                          border: isConflict
-                              ? Border.all(color: AppColors.red, width: 2.4)
-                              : (hasShift && !isSelected
-                                  ? Border.all(
-                                      color: primaryColor.withValues(alpha: 0.5),
-                                      width: 1.2,
-                                    )
-                                  : null),
+                          border: cellBorder,
                         ),
                         child: Column(
                           mainAxisAlignment: MainAxisAlignment.center,
@@ -409,7 +776,8 @@ class _MyShiftsScreenState extends State<MyShiftsScreen> {
                                     final dotColor = isSelected
                                         ? Colors.white
                                         : (r != null
-                                            ? Color(r.colorValue)
+                                            ? Color(
+                                                state.roomColorForCurrentUser(r))
                                             : AppColors.primaryBlue);
                                     return Container(
                                       margin: const EdgeInsets.symmetric(
@@ -433,13 +801,29 @@ class _MyShiftsScreenState extends State<MyShiftsScreen> {
                   },
                 ),
                 const SizedBox(height: 14),
-                Text(
-                  'Otaq rəngləri',
-                  style: TextStyle(
-                    fontSize: 11.5,
-                    fontWeight: FontWeight.w700,
-                    color: context.mutedText,
-                  ),
+                Row(
+                  children: [
+                    Text(
+                      'Otaq rəngləri (dəyişmək üçün toxunun)',
+                      style: TextStyle(
+                        fontSize: 11.5,
+                        fontWeight: FontWeight.w700,
+                        color: context.mutedText,
+                      ),
+                    ),
+                    const Spacer(),
+                    InkWell(
+                      onTap: () => _showPersonalColorPickerSheet(context),
+                      child: const Text(
+                        'Fərdiləşdir',
+                        style: TextStyle(
+                          fontSize: 11.5,
+                          fontWeight: FontWeight.w700,
+                          color: AppColors.primaryBlue,
+                        ),
+                      ),
+                    ),
+                  ],
                 ),
                 const SizedBox(height: 6),
                 Wrap(
@@ -447,10 +831,21 @@ class _MyShiftsScreenState extends State<MyShiftsScreen> {
                   runSpacing: 6,
                   children: [
                     ...joinedRooms.map(
-                      (r) => _LegendDot(
-                        color: Color(r.colorValue),
-                        label: r.name,
+                      (r) => GestureDetector(
+                        onTap: () => _showPersonalColorPickerSheet(context),
+                        child: _LegendDot(
+                          color: Color(state.roomColorForCurrentUser(r)),
+                          label: r.name,
+                        ),
                       ),
+                    ),
+                    const _LegendDot(
+                      color: Color(0xFFFACC15),
+                      label: 'Şənbə',
+                    ),
+                    const _LegendDot(
+                      color: Color(0xFFB45309),
+                      label: 'Bazar',
                     ),
                     const _LegendDot(
                       color: AppColors.red,
@@ -505,7 +900,7 @@ class _MyShiftsScreenState extends State<MyShiftsScreen> {
             ...shifts.map((s) {
               final room = state.roomById(s.roomId);
               final roomColor = room != null
-                  ? Color(room.colorValue)
+                  ? Color(state.roomColorForCurrentUser(room))
                   : AppColors.primaryBlue;
               final isConflict = conflicts.containsKey(s.day);
               return Container(
@@ -537,7 +932,9 @@ class _MyShiftsScreenState extends State<MyShiftsScreen> {
                       size: 40,
                       imageBase64: room?.roomImageBase64,
                       avatar: state.avatarById(room?.avatarId),
-                      borderColorValue: room?.colorValue,
+                      borderColorValue: room != null
+                          ? state.roomColorForCurrentUser(room)
+                          : null,
                     ),
                     const SizedBox(width: 10),
                     Expanded(

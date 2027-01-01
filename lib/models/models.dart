@@ -206,6 +206,9 @@ class AppUser {
   final List<String> blockedUserIds; // Personal block list for DMs & interactions
   final bool isOnline;
   final DateTime? lastSeen;
+  final Map<String, int> roomColorOverrides;
+  final Map<String, int> personalShiftAlarms; // key: 'all' or roomId -> total hoursBefore
+  final bool personalAlarmsEnabled;
   final DateTime createdAt;
 
   const AppUser({
@@ -230,6 +233,9 @@ class AppUser {
     this.blockedUserIds = const [],
     this.isOnline = false,
     this.lastSeen,
+    this.roomColorOverrides = const {},
+    this.personalShiftAlarms = const {},
+    this.personalAlarmsEnabled = true,
     required this.createdAt,
   });
 
@@ -267,6 +273,9 @@ class AppUser {
     List<String>? blockedUserIds,
     bool? isOnline,
     DateTime? lastSeen,
+    Map<String, int>? roomColorOverrides,
+    Map<String, int>? personalShiftAlarms,
+    bool? personalAlarmsEnabled,
   }) {
     return AppUser(
       id: id,
@@ -292,6 +301,10 @@ class AppUser {
       blockedUserIds: blockedUserIds ?? this.blockedUserIds,
       isOnline: isOnline ?? this.isOnline,
       lastSeen: lastSeen ?? this.lastSeen,
+      roomColorOverrides: roomColorOverrides ?? this.roomColorOverrides,
+      personalShiftAlarms: personalShiftAlarms ?? this.personalShiftAlarms,
+      personalAlarmsEnabled:
+          personalAlarmsEnabled ?? this.personalAlarmsEnabled,
       createdAt: createdAt,
     );
   }
@@ -318,6 +331,9 @@ class AppUser {
         'blockedUserIds': blockedUserIds,
         'isOnline': isOnline,
         'lastSeen': lastSeen?.toIso8601String(),
+        'roomColorOverrides': roomColorOverrides,
+        'personalShiftAlarms': personalShiftAlarms,
+        'personalAlarmsEnabled': personalAlarmsEnabled,
         'createdAt': createdAt.toIso8601String(),
       };
 
@@ -329,7 +345,7 @@ class AppUser {
         email: j['email'] as String? ?? '',
         emailVerified: j['emailVerified'] as bool? ?? false,
         phone: j['phone'] as String? ?? '',
-        specialty: j['specialty'] as String? ?? 'Digər',
+        specialty: j['specialty'] as String? ?? '',
         facility: j['facility'] as String? ?? '',
         department: j['department'] as String? ?? '',
         avatarId: j['avatarId'] as String?,
@@ -348,8 +364,158 @@ class AppUser {
         lastSeen: j['lastSeen'] != null
             ? DateTime.tryParse(j['lastSeen'] as String)
             : null,
+        roomColorOverrides: (j['roomColorOverrides'] as Map? ?? {})
+            .map((k, v) => MapEntry(k.toString(), (v as num).toInt())),
+        personalShiftAlarms: (j['personalShiftAlarms'] as Map? ?? {})
+            .map((k, v) => MapEntry(k.toString(), (v as num).toInt())),
+        personalAlarmsEnabled: j['personalAlarmsEnabled'] as bool? ?? true,
         createdAt:
             DateTime.tryParse(j['createdAt'] as String? ?? '') ?? DateTime.now(),
+      );
+}
+
+/// Individual reminder rule exclusively managed by the room owner.
+class RoomReminderRule {
+  final String id;
+  final String label;
+  final int daysBefore;
+  final int hoursBefore;
+  final DateTime? exactAt;
+
+  const RoomReminderRule({
+    required this.id,
+    this.label = '',
+    this.daysBefore = 0,
+    this.hoursBefore = 2,
+    this.exactAt,
+  });
+
+  int get totalHoursBefore => daysBefore * 24 + hoursBefore;
+
+  String get displayLabel {
+    if (exactAt != null) {
+      final hh = exactAt!.hour.toString().padLeft(2, '0');
+      final mm = exactAt!.minute.toString().padLeft(2, '0');
+      return '${exactAt!.day.toString().padLeft(2, '0')}.${exactAt!.month.toString().padLeft(2, '0')}.${exactAt!.year} $hh:$mm';
+    }
+    if (label.isNotEmpty) return label;
+    final parts = <String>[];
+    if (daysBefore > 0) parts.add('$daysBefore gün');
+    if (hoursBefore > 0 || parts.isEmpty) parts.add('$hoursBefore saat');
+    return '${parts.join(' ')} əvvəl';
+  }
+
+  Map<String, dynamic> toJson() => {
+        'id': id,
+        'label': label,
+        'daysBefore': daysBefore,
+        'hoursBefore': hoursBefore,
+        'exactAt': exactAt?.toIso8601String(),
+      };
+
+  factory RoomReminderRule.fromJson(Map<String, dynamic> j) => RoomReminderRule(
+        id: j['id'] as String? ?? 'rr_${DateTime.now().millisecondsSinceEpoch}',
+        label: j['label'] as String? ?? '',
+        daysBefore: (j['daysBefore'] as num?)?.toInt() ?? 0,
+        hoursBefore: (j['hoursBefore'] as num?)?.toInt() ?? 2,
+        exactAt: j['exactAt'] != null
+            ? DateTime.tryParse(j['exactAt'] as String)
+            : null,
+      );
+}
+
+/// Specific special-day date/time entry in the Room Shift Hours public panel.
+class SpecialShiftHourEntry {
+  final String id;
+  final String dateIso; // e.g. "2027-02-14"
+  final String startTime; // "09:00"
+  final String endTime; // "18:00"
+  final String label;
+
+  const SpecialShiftHourEntry({
+    required this.id,
+    required this.dateIso,
+    required this.startTime,
+    required this.endTime,
+    this.label = '',
+  });
+
+  Map<String, dynamic> toJson() => {
+        'id': id,
+        'dateIso': dateIso,
+        'startTime': startTime,
+        'endTime': endTime,
+        'label': label,
+      };
+
+  factory SpecialShiftHourEntry.fromJson(Map<String, dynamic> j) =>
+      SpecialShiftHourEntry(
+        id: j['id'] as String? ?? 'sh_${DateTime.now().millisecondsSinceEpoch}',
+        dateIso: j['dateIso'] as String? ?? '',
+        startTime: j['startTime'] as String? ?? '09:00',
+        endTime: j['endTime'] as String? ?? '18:00',
+        label: j['label'] as String? ?? '',
+      );
+}
+
+/// Owner-configured public "Növbə saatları" panel shown inside a room.
+class RoomShiftHoursConfig {
+  final String panelTitle;
+  final String weekdayStart;
+  final String weekdayEnd;
+  final String weekdayDateRange;
+  final String saturdayStart;
+  final String saturdayEnd;
+  final String saturdayDateRange;
+  final String sundayStart;
+  final String sundayEnd;
+  final String sundayDateRange;
+  final List<SpecialShiftHourEntry> specialEntries;
+
+  const RoomShiftHoursConfig({
+    this.panelTitle = 'Növbə saatları',
+    this.weekdayStart = '09:00',
+    this.weekdayEnd = '18:00',
+    this.weekdayDateRange = '',
+    this.saturdayStart = '09:00',
+    this.saturdayEnd = '18:00',
+    this.saturdayDateRange = '',
+    this.sundayStart = '09:00',
+    this.sundayEnd = '18:00',
+    this.sundayDateRange = '',
+    this.specialEntries = const [],
+  });
+
+  Map<String, dynamic> toJson() => {
+        'panelTitle': panelTitle,
+        'weekdayStart': weekdayStart,
+        'weekdayEnd': weekdayEnd,
+        'weekdayDateRange': weekdayDateRange,
+        'saturdayStart': saturdayStart,
+        'saturdayEnd': saturdayEnd,
+        'saturdayDateRange': saturdayDateRange,
+        'sundayStart': sundayStart,
+        'sundayEnd': sundayEnd,
+        'sundayDateRange': sundayDateRange,
+        'specialEntries': specialEntries.map((e) => e.toJson()).toList(),
+      };
+
+  factory RoomShiftHoursConfig.fromJson(Map<String, dynamic> j) =>
+      RoomShiftHoursConfig(
+        panelTitle: j['panelTitle'] as String? ?? 'Növbə saatları',
+        weekdayStart: j['weekdayStart'] as String? ?? '09:00',
+        weekdayEnd: j['weekdayEnd'] as String? ?? '18:00',
+        weekdayDateRange: j['weekdayDateRange'] as String? ?? '',
+        saturdayStart: j['saturdayStart'] as String? ?? '09:00',
+        saturdayEnd: j['saturdayEnd'] as String? ?? '18:00',
+        saturdayDateRange: j['saturdayDateRange'] as String? ?? '',
+        sundayStart: j['sundayStart'] as String? ?? '09:00',
+        sundayEnd: j['sundayEnd'] as String? ?? '18:00',
+        sundayDateRange: j['sundayDateRange'] as String? ?? '',
+        specialEntries: (j['specialEntries'] as List? ?? [])
+            .map((e) =>
+                SpecialShiftHourEntry.fromJson(e as Map<String, dynamic>))
+            .toList(),
       );
 }
 
@@ -376,6 +542,8 @@ class Room {
   final bool reminderEnabled;
   final int reminderHoursBefore;
   final DateTime? reminderExactAt;
+  final List<RoomReminderRule> reminderRules;
+  final RoomShiftHoursConfig? shiftHoursConfig;
   final DateTime createdAt;
 
   const Room({
@@ -401,6 +569,8 @@ class Room {
     this.reminderEnabled = false,
     this.reminderHoursBefore = 2,
     this.reminderExactAt,
+    this.reminderRules = const [],
+    this.shiftHoursConfig,
     required this.createdAt,
   });
 
@@ -431,6 +601,8 @@ class Room {
     int? reminderHoursBefore,
     DateTime? reminderExactAt,
     bool clearReminderExactAt = false,
+    List<RoomReminderRule>? reminderRules,
+    RoomShiftHoursConfig? shiftHoursConfig,
   }) {
     return Room(
       id: id,
@@ -458,6 +630,8 @@ class Room {
       reminderExactAt: clearReminderExactAt
           ? null
           : (reminderExactAt ?? this.reminderExactAt),
+      reminderRules: reminderRules ?? this.reminderRules,
+      shiftHoursConfig: shiftHoursConfig ?? this.shiftHoursConfig,
       createdAt: createdAt,
     );
   }
@@ -485,6 +659,8 @@ class Room {
         'reminderEnabled': reminderEnabled,
         'reminderHoursBefore': reminderHoursBefore,
         'reminderExactAt': reminderExactAt?.toIso8601String(),
+        'reminderRules': reminderRules.map((e) => e.toJson()).toList(),
+        'shiftHoursConfig': shiftHoursConfig?.toJson(),
         'createdAt': createdAt.toIso8601String(),
       };
 
@@ -512,6 +688,14 @@ class Room {
         reminderHoursBefore: (j['reminderHoursBefore'] as num?)?.toInt() ?? 2,
         reminderExactAt: j['reminderExactAt'] != null
             ? DateTime.tryParse(j['reminderExactAt'] as String)
+            : null,
+        reminderRules: (j['reminderRules'] as List? ?? [])
+            .map((e) => RoomReminderRule.fromJson(e as Map<String, dynamic>))
+            .toList(),
+        shiftHoursConfig: j['shiftHoursConfig'] is Map
+            ? RoomShiftHoursConfig.fromJson(
+                Map<String, dynamic>.from(j['shiftHoursConfig'] as Map),
+              )
             : null,
         createdAt:
             DateTime.tryParse(j['createdAt'] as String? ?? '') ?? DateTime.now(),
@@ -563,6 +747,12 @@ class Announcement {
   final List<int> staffDays;
   final int? targetYear;
   final int? targetMonth;
+  final int? durationDays; // 1..31 days (null if permanent)
+  final bool isPermanent; // true for permanent room notes
+  final DateTime? expiresAt;
+  /// 'singleRoom', 'multiRoom', 'allRooms', or 'publicEveryone'
+  final String audienceMode;
+  final List<String> targetRoomIds;
   final DateTime createdAt;
   final DateTime? updatedAt;
   final List<AnnouncementComment> comments;
@@ -582,15 +772,29 @@ class Announcement {
     this.staffDays = const [],
     this.targetYear,
     this.targetMonth,
+    this.durationDays,
+    this.isPermanent = false,
+    this.expiresAt,
+    this.audienceMode = 'singleRoom',
+    this.targetRoomIds = const [],
     required this.createdAt,
     this.updatedAt,
     this.comments = const [],
   });
 
+  bool get isExpired =>
+      !isPermanent && expiresAt != null && DateTime.now().isAfter(expiresAt!);
+
   Announcement copyWith({
     String? title,
     String? body,
     bool? isPinned,
+    int? durationDays,
+    bool? isPermanent,
+    DateTime? expiresAt,
+    bool clearExpiresAt = false,
+    String? audienceMode,
+    List<String>? targetRoomIds,
     DateTime? updatedAt,
     List<AnnouncementComment>? comments,
   }) =>
@@ -609,6 +813,11 @@ class Announcement {
         staffDays: staffDays,
         targetYear: targetYear,
         targetMonth: targetMonth,
+        durationDays: durationDays ?? this.durationDays,
+        isPermanent: isPermanent ?? this.isPermanent,
+        expiresAt: clearExpiresAt ? null : (expiresAt ?? this.expiresAt),
+        audienceMode: audienceMode ?? this.audienceMode,
+        targetRoomIds: targetRoomIds ?? this.targetRoomIds,
         createdAt: createdAt,
         updatedAt: updatedAt ?? this.updatedAt,
         comments: comments ?? this.comments,
@@ -629,6 +838,11 @@ class Announcement {
         'staffDays': staffDays,
         'targetYear': targetYear,
         'targetMonth': targetMonth,
+        'durationDays': durationDays,
+        'isPermanent': isPermanent,
+        'expiresAt': expiresAt?.toIso8601String(),
+        'audienceMode': audienceMode,
+        'targetRoomIds': targetRoomIds,
         'createdAt': createdAt.toIso8601String(),
         'updatedAt': updatedAt?.toIso8601String(),
         'comments': comments.map((e) => e.toJson()).toList(),
@@ -636,7 +850,7 @@ class Announcement {
 
   factory Announcement.fromJson(Map<String, dynamic> j) => Announcement(
         id: j['id'] as String,
-        roomId: j['roomId'] as String,
+        roomId: j['roomId'] as String? ?? '',
         authorId: j['authorId'] as String,
         title: j['title'] as String? ?? '',
         body: j['body'] as String? ?? '',
@@ -651,6 +865,13 @@ class Announcement {
         staffDays: List<int>.from(j['staffDays'] as List? ?? []),
         targetYear: j['targetYear'] as int?,
         targetMonth: j['targetMonth'] as int?,
+        durationDays: (j['durationDays'] as num?)?.toInt(),
+        isPermanent: j['isPermanent'] as bool? ?? false,
+        expiresAt: j['expiresAt'] != null
+            ? DateTime.tryParse(j['expiresAt'] as String)
+            : null,
+        audienceMode: j['audienceMode'] as String? ?? 'singleRoom',
+        targetRoomIds: List<String>.from(j['targetRoomIds'] as List? ?? []),
         createdAt:
             DateTime.tryParse(j['createdAt'] as String? ?? '') ?? DateTime.now(),
         updatedAt: j['updatedAt'] != null

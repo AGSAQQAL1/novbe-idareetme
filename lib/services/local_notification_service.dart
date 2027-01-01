@@ -110,11 +110,14 @@ class LocalNotificationService {
   }
 
   /// Schedules exact audible lock-screen notifications for all upcoming shifts
-  /// belonging to [userId] in rooms with `reminderEnabled == true`.
+  /// belonging to [userId], honoring BOTH:
+  /// 1) Room owner's multiple `reminderRules` (or legacy single offset), AND
+  /// 2) The participant's own personal `personalShiftAlarms` (`'all'` or `roomId`).
   Future<void> syncScheduledShiftReminders({
     required String userId,
     required List<Room> rooms,
     required List<ShiftAssignment> assignments,
+    AppUser? currentUser,
   }) async {
     if (!_initialized || kIsWeb) return;
     try {
@@ -125,7 +128,7 @@ class LocalNotificationService {
       for (final a in assignments) {
         if (a.userId != userId || !a.isPublished) continue;
         final room = roomMap[a.roomId];
-        if (room == null || !room.reminderEnabled) continue;
+        if (room == null) continue;
 
         final parts = a.startTime.split(':');
         final hh = int.tryParse(parts.isNotEmpty ? parts[0] : '9') ?? 9;
@@ -133,49 +136,93 @@ class LocalNotificationService {
         final shiftStart = DateTime(a.year, a.month, a.day, hh, mm);
         if (shiftStart.isBefore(now)) continue;
 
-        final trigger = room.reminderExactAt ??
-            shiftStart.subtract(Duration(hours: room.reminderHoursBefore));
-        if (!trigger.isAfter(now)) continue;
-
-        final scheduledTz = tz.TZDateTime.from(trigger, tz.local);
-        final notifId = a.id.hashCode & 0x3FFFFFFF;
         final dateStr = AzDates.fullNumeric(a.date);
 
-        try {
-          await _plugin.zonedSchedule(
+        // 1) Room owner reminder rules
+        final rules = room.reminderRules.isNotEmpty
+            ? room.reminderRules
+            : (room.reminderEnabled
+                ? [
+                    RoomReminderRule(
+                      id: 'legacy',
+                      daysBefore: 0,
+                      hoursBefore: room.reminderHoursBefore,
+                      exactAt: room.reminderExactAt,
+                    ),
+                  ]
+                : <RoomReminderRule>[]);
+
+        for (final rule in rules) {
+          final trigger = rule.exactAt ??
+              shiftStart.subtract(Duration(hours: rule.totalHoursBefore));
+          if (!trigger.isAfter(now)) continue;
+          final notifId = '${a.id}_r_${rule.id}'.hashCode & 0x3FFFFFFF;
+          await _scheduleOne(
             id: notifId,
             title: 'Növbə xatırlatması: ${room.name}',
             body:
                 '$dateStr • ${a.shiftKind.label} (${a.startTime}-${a.endTime}) növbəniz yaxınlaşır. Tətbiqdə cavab verin.',
-            scheduledDate: scheduledTz,
-            notificationDetails: _details(
-              channelId: _reminderChannelId,
-              channelName: 'Növbə xatırlatmaları',
-              channelDescription:
-                  'Növbədən əvvəl səsli və vizual xatırlatmalar',
-            ),
-            androidScheduleMode: AndroidScheduleMode.exactAllowWhileIdle,
+            when: trigger,
           );
-        } catch (_) {
-          // Fallback if exact alarm permission is denied on newer Android
-          await _plugin.zonedSchedule(
-            id: notifId,
-            title: 'Növbə xatırlatması: ${room.name}',
-            body:
-                '$dateStr • ${a.shiftKind.label} (${a.startTime}-${a.endTime}) növbəniz yaxınlaşır.',
-            scheduledDate: scheduledTz,
-            notificationDetails: _details(
-              channelId: _reminderChannelId,
-              channelName: 'Növbə xatırlatmaları',
-              channelDescription:
-                  'Növbədən əvvəl səsli və vizual xatırlatmalar',
-            ),
-            androidScheduleMode: AndroidScheduleMode.inexactAllowWhileIdle,
-          );
+        }
+
+        // 2) Participant's personal alarm (per-room override OR 'all')
+        if (currentUser != null && currentUser.personalAlarmsEnabled) {
+          final personalHours = currentUser.personalShiftAlarms[room.id] ??
+              currentUser.personalShiftAlarms['all'];
+          if (personalHours != null && personalHours >= 0) {
+            final trigger = shiftStart.subtract(Duration(hours: personalHours));
+            if (trigger.isAfter(now)) {
+              final notifId = '${a.id}_pa'.hashCode & 0x3FFFFFFF;
+              await _scheduleOne(
+                id: notifId,
+                title: 'Şəxsi alarm: ${room.name}',
+                body:
+                    '$dateStr • ${a.shiftKind.label} (${a.startTime}-${a.endTime}) növbənizə az qaldı.',
+                when: trigger,
+              );
+            }
+          }
         }
       }
     } catch (e) {
       debugPrint('syncScheduledShiftReminders error: $e');
+    }
+  }
+
+  Future<void> _scheduleOne({
+    required int id,
+    required String title,
+    required String body,
+    required DateTime when,
+  }) async {
+    final scheduledTz = tz.TZDateTime.from(when, tz.local);
+    try {
+      await _plugin.zonedSchedule(
+        id: id,
+        title: title,
+        body: body,
+        scheduledDate: scheduledTz,
+        notificationDetails: _details(
+          channelId: _reminderChannelId,
+          channelName: 'Növbə xatırlatmaları',
+          channelDescription: 'Növbədən əvvəl səsli və vizual xatırlatmalar',
+        ),
+        androidScheduleMode: AndroidScheduleMode.exactAllowWhileIdle,
+      );
+    } catch (_) {
+      await _plugin.zonedSchedule(
+        id: id,
+        title: title,
+        body: body,
+        scheduledDate: scheduledTz,
+        notificationDetails: _details(
+          channelId: _reminderChannelId,
+          channelName: 'Növbə xatırlatmaları',
+          channelDescription: 'Növbədən əvvəl səsli və vizual xatırlatmalar',
+        ),
+        androidScheduleMode: AndroidScheduleMode.inexactAllowWhileIdle,
+      );
     }
   }
 }

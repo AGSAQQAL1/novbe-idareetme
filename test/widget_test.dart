@@ -313,4 +313,99 @@ void main() {
       expect(recRt.sharedWithOthers, isTrue);
     });
   });
+
+  group('v6 Models & Features', () {
+    test('AppUser persists personal roomColorOverrides and personalShiftAlarms', () {
+      final u = AppUser(
+        id: 'u_v6',
+        firstName: 'Rüfət',
+        lastName: 'Mənsimli',
+        username: 'rufet',
+        email: 'rufet@example.com',
+        emailVerified: true,
+        phone: '',
+        specialty: 'Həkim',
+        facility: '',
+        passwordHash: 'h',
+        roomColorOverrides: const {'r1': 0xFF7C3AED, 'r2': 0xFFE53935},
+        personalShiftAlarms: const {'all': 5, 'r1': 24},
+        personalAlarmsEnabled: true,
+        createdAt: DateTime(2027, 1, 1),
+      );
+      final rt = AppUser.fromJson(u.toJson());
+      expect(rt.roomColorOverrides['r1'], 0xFF7C3AED);
+      expect(rt.personalShiftAlarms['all'], 5);
+      expect(rt.personalShiftAlarms['r1'], 24);
+      expect(rt.personalAlarmsEnabled, isTrue);
+    });
+
+    test('RoomReminderRule and RoomShiftHoursConfig round-trip cleanly', () {
+      const rule = RoomReminderRule(
+        id: 'rr_1',
+        label: '1 gün 5 saat öncə',
+        daysBefore: 1,
+        hoursBefore: 5,
+      );
+      final ruleRt = RoomReminderRule.fromJson(rule.toJson());
+      expect(ruleRt.totalHoursBefore, 29);
+      expect(ruleRt.displayLabel, '1 gün 5 saat öncə');
+
+      const cfg = RoomShiftHoursConfig(
+        panelTitle: 'Fevral ayı üzrə növbə saatları',
+        weekdayStart: '08:30',
+        weekdayEnd: '17:30',
+        saturdayStart: '09:00',
+        saturdayEnd: '15:00',
+        sundayStart: '10:00',
+        sundayEnd: '14:00',
+        specialEntries: [
+          SpecialShiftHourEntry(
+            id: 'sh_1',
+            dateIso: '2027-02-14',
+            startTime: '09:00',
+            endTime: '18:00',
+            label: 'Xüsusi növbə',
+          ),
+        ],
+      );
+      final cfgRt = RoomShiftHoursConfig.fromJson(cfg.toJson());
+      expect(cfgRt.panelTitle, 'Fevral ayı üzrə növbə saatları');
+      expect(cfgRt.specialEntries.first.dateIso, '2027-02-14');
+      expect(cfgRt.sundayEnd, '14:00');
+    });
+
+    test('Announcement handles durationDays, isPermanent, audienceMode, and isExpired', () {
+      final expired = Announcement(
+        id: 'a_exp',
+        roomId: 'r1',
+        authorId: 'u1',
+        title: 'Köhnə elan',
+        body: 'Bitmiş',
+        durationDays: 3,
+        isPermanent: false,
+        expiresAt: DateTime.now().subtract(const Duration(hours: 2)),
+        audienceMode: 'public',
+        targetRoomIds: const [],
+        createdAt: DateTime.now().subtract(const Duration(days: 4)),
+      );
+      expect(expired.isExpired, isTrue);
+
+      final perm = Announcement(
+        id: 'a_perm',
+        roomId: 'r1',
+        authorId: 'u1',
+        title: 'Daimi qeyd',
+        body: 'Həmişə aktiv',
+        isPermanent: true,
+        expiresAt: DateTime.now().subtract(const Duration(days: 1)),
+        audienceMode: 'singleRoom',
+        targetRoomIds: const ['r1'],
+        createdAt: DateTime.now(),
+      );
+      expect(perm.isExpired, isFalse);
+      final permRt = Announcement.fromJson(perm.toJson());
+      expect(permRt.isPermanent, isTrue);
+      expect(permRt.audienceMode, 'singleRoom');
+    });
+  });
 }

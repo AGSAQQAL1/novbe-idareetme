@@ -177,11 +177,12 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
                           final alert = n.relatedId != null
                               ? state.absenceAlertById(n.relatedId!)
                               : null;
-                          if (n.type == NotificationType.absenceAlert &&
-                              alert != null) {
-                            return _buildOwnerTrackingCard(state, n, alert);
-                          }
-                          return _buildInteractiveOfferCard(state, n, alert);
+                          final card =
+                              (n.type == NotificationType.absenceAlert &&
+                                      alert != null)
+                                  ? _buildOwnerTrackingCard(state, n, alert)
+                                  : _buildInteractiveOfferCard(state, n, alert);
+                          return _wrapDismissible(state, n, card);
                         }),
                       ],
                     ),
@@ -190,7 +191,11 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
                 ],
                 ...otherItems.map((n) => Padding(
                       padding: const EdgeInsets.only(bottom: 10),
-                      child: _buildStandardAlertCard(state, n),
+                      child: _wrapDismissible(
+                        state,
+                        n,
+                        _buildStandardAlertCard(state, n),
+                      ),
                     )),
                 if (announcementItems.isNotEmpty) ...[
                   Container(
@@ -203,52 +208,74 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
                       children: announcementItems.map((n) {
                         return Padding(
                           padding: const EdgeInsets.only(bottom: 10),
-                          child: InkWell(
-                            borderRadius: BorderRadius.circular(16),
-                            onTap: () {
-                              state.markNotificationRead(n.id);
-                              if (n.roomId != null) {
-                                Navigator.of(context).push(
-                                  MaterialPageRoute(
-                                    builder: (_) =>
-                                        RoomDetailScreen(roomId: n.roomId!),
-                                  ),
-                                );
-                              }
-                            },
-                            child: Container(
-                              width: double.infinity,
-                              padding: const EdgeInsets.all(14),
-                              decoration: BoxDecoration(
-                                color: context.cardBg,
-                                borderRadius: BorderRadius.circular(16),
-                              ),
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  const StatusPill(
-                                    text: 'Yeni növbə elanı',
-                                    bgColor: AppColors.blueCard,
-                                    textColor: Colors.white,
-                                  ),
-                                  const SizedBox(height: 8),
-                                  Text(
-                                    n.title,
-                                    style: TextStyle(
-                                      fontSize: 17,
-                                      fontWeight: FontWeight.w800,
-                                      color: context.primaryText,
+                          child: _wrapDismissible(
+                            state,
+                            n,
+                            InkWell(
+                              borderRadius: BorderRadius.circular(16),
+                              onTap: () {
+                                state.markNotificationRead(n.id);
+                                if (n.roomId != null) {
+                                  Navigator.of(context).push(
+                                    MaterialPageRoute(
+                                      builder: (_) =>
+                                          RoomDetailScreen(roomId: n.roomId!),
                                     ),
-                                  ),
-                                  const SizedBox(height: 3),
-                                  Text(
-                                    n.body,
-                                    style: TextStyle(
-                                      fontSize: 13.5,
-                                      color: context.mutedText,
+                                  );
+                                }
+                              },
+                              child: Container(
+                                width: double.infinity,
+                                padding: const EdgeInsets.all(14),
+                                decoration: BoxDecoration(
+                                  color: context.cardBg,
+                                  borderRadius: BorderRadius.circular(16),
+                                ),
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Row(
+                                      children: [
+                                        const StatusPill(
+                                          text: 'Yeni növbə elanı',
+                                          bgColor: AppColors.blueCard,
+                                          textColor: Colors.white,
+                                        ),
+                                        const Spacer(),
+                                        IconButton(
+                                          tooltip: 'Sil',
+                                          visualDensity: VisualDensity.compact,
+                                          padding: EdgeInsets.zero,
+                                          constraints: const BoxConstraints(),
+                                          icon: const Icon(
+                                            Icons.delete_outline_rounded,
+                                            size: 19,
+                                            color: AppColors.red,
+                                          ),
+                                          onPressed: () =>
+                                              state.deleteNotification(n.id),
+                                        ),
+                                      ],
                                     ),
-                                  ),
-                                ],
+                                    const SizedBox(height: 8),
+                                    Text(
+                                      n.title,
+                                      style: TextStyle(
+                                        fontSize: 17,
+                                        fontWeight: FontWeight.w800,
+                                        color: context.primaryText,
+                                      ),
+                                    ),
+                                    const SizedBox(height: 3),
+                                    Text(
+                                      n.body,
+                                      style: TextStyle(
+                                        fontSize: 13.5,
+                                        color: context.mutedText,
+                                      ),
+                                    ),
+                                  ],
+                                ),
                               ),
                             ),
                           ),
@@ -259,6 +286,35 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
                 ],
               ],
             ),
+    );
+  }
+
+  Widget _wrapDismissible(AppState state, AppNotification n, Widget child) {
+    return Dismissible(
+      key: ValueKey('notif_${n.id}'),
+      direction: DismissDirection.endToStart,
+      background: Container(
+        alignment: Alignment.centerRight,
+        padding: const EdgeInsets.symmetric(horizontal: 18),
+        decoration: BoxDecoration(
+          color: AppColors.red,
+          borderRadius: BorderRadius.circular(18),
+        ),
+        child: const Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(Icons.delete_rounded, color: Colors.white),
+            SizedBox(width: 6),
+            Text(
+              'Sil',
+              style:
+                  TextStyle(color: Colors.white, fontWeight: FontWeight.w700),
+            ),
+          ],
+        ),
+      ),
+      onDismissed: (_) => state.deleteNotification(n.id),
+      child: child,
     );
   }
 
@@ -725,6 +781,19 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
                 Text(
                   AzDates.relativeTime(n.createdAt),
                   style: TextStyle(fontSize: 11, color: context.mutedText),
+                ),
+                const SizedBox(width: 4),
+                IconButton(
+                  tooltip: 'Sil',
+                  visualDensity: VisualDensity.compact,
+                  padding: EdgeInsets.zero,
+                  constraints: const BoxConstraints(),
+                  icon: const Icon(
+                    Icons.delete_outline_rounded,
+                    size: 18,
+                    color: AppColors.red,
+                  ),
+                  onPressed: () => state.deleteNotification(n.id),
                 ),
               ],
             ),
