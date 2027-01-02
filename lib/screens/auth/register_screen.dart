@@ -127,8 +127,13 @@ class _RegisterScreenState extends State<RegisterScreen> {
                 textInputAction: TextInputAction.next,
                 decoration: const InputDecoration(
                   prefixIcon: Icon(Icons.mail_outline_rounded),
-                  hintText: 'ad@gmail.com (məcburi)',
+                  hintText: 'ad@gmail.com',
                 ),
+              ),
+              const SizedBox(height: 5),
+              Text(
+                'Təsdiq kodu (ikincili doğrulama) hələlik tələb olunmur — qeydiyyatdan dərhal sonra tətbiqə daxil ola bilərsiniz.',
+                style: TextStyle(fontSize: 11.5, color: context.mutedText),
               ),
               const SizedBox(height: 14),
               _label('Parol'),

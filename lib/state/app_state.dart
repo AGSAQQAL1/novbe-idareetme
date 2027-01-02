@@ -1858,11 +1858,14 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
       'data': updated.toJson(),
     });
 
+    // Immediately populate this member's confirmed days into the room's working schedule ("Xüsusi bölmə")
+    _syncConfirmedMemberDaysToDraft(roomId, year, month, u.id, updated.dayStatuses);
+
     _pushNotification(
       type: NotificationType.monthlySchedule,
       recipientId: room.ownerId,
       title: 'Uyğunluq təsdiqləndi (${room.name})',
-      body: '${u.fullName} öz uyğunluğunu təsdiqlədi',
+      body: '${u.fullName} öz növbələrini təsdiqlədi və Xüsusi bölməyə əlavə olundu.',
       roomId: roomId,
     );
 
@@ -1875,11 +1878,9 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
         recipientId: room.ownerId,
         title: 'Bütün səsvermələr başa çatdı',
         body:
-            '${room.name} (${AzDates.monthYear(year, month)}) üzrə bütün iştirakçılar təsdiqlədi. Avtomatik cədvəl quruldu.',
+            '${room.name} (${AzDates.monthYear(year, month)}) üzrə bütün iştirakçılar təsdiqlədi. "Xüsusi bölmə"dən yoxlayıb dərc edə bilərsiniz.',
         roomId: roomId,
       );
-      generateFairSchedule(roomId: roomId, year: year, month: month);
-      return;
     }
     _commit();
   }
@@ -1905,6 +1906,34 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
       'id': updated.key,
       'data': updated.toJson(),
     });
+
+    // Clear this user's unclaimed draft entries in Xüsusi bölmə so withdrawn days become free again
+    final changedMonth = <ShiftAssignment>[];
+    var touched = false;
+    for (var i = 0; i < _assignments.length; i++) {
+      final a = _assignments[i];
+      if (a.roomId == roomId &&
+          a.year == year &&
+          a.month == month &&
+          !a.isPublished) {
+        if (a.userId == u.id) {
+          final cleared = a.copyWith(clearUser: true, markedAbsent: false);
+          _assignments[i] = cleared;
+          changedMonth.add(cleared);
+          touched = true;
+        } else {
+          changedMonth.add(a);
+        }
+      }
+    }
+    if (touched) {
+      _syncRemote('replace_room_month_assignments', {
+        'roomId': roomId,
+        'year': year,
+        'month': month,
+        'assignments': changedMonth.map((e) => e.toJson()).toList(),
+      });
+    }
     _commit();
     return true;
   }
@@ -2178,9 +2207,185 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
     _commit();
   }
 
+  List<String> _shiftTimesForDay(
+    Room room,
+    int year,
+    int month,
+    int day,
+    bool isSpecial,
+  ) {
+    final hrs = room.shiftHoursConfig;
+    if (hrs != null) {
+      if (isSpecial) {
+        final dateIso =
+            '${year.toString().padLeft(4, '0')}-${month.toString().padLeft(2, '0')}-${day.toString().padLeft(2, '0')}';
+        for (final sp in hrs.specialEntries) {
+          if (sp.dateIso == dateIso) return [sp.startTime, sp.endTime];
+        }
+      }
+      final wd = DateTime(year, month, day).weekday;
+      if (wd == DateTime.saturday) return [hrs.saturdayStart, hrs.saturdayEnd];
+      if (wd == DateTime.sunday) return [hrs.sundayStart, hrs.sundayEnd];
+      return [hrs.weekdayStart, hrs.weekdayEnd];
+    }
+    return [room.shiftKind.defaultStart, room.shiftKind.defaultEnd];
+  }
+
+  /// Ensures all days 1..daysInMonth exist in _assignments for (roomId, year, month)
+  /// without overwriting any existing assignments.
+  List<ShiftAssignment> ensureMonthAssignmentsExist(
+    String roomId,
+    int year,
+    int month, {
+    bool persistIfCreated = false,
+  }) {
+    final room = roomById(roomId);
+    if (room == null) return [];
+    final cfg = scheduleConfigFor(roomId, year, month);
+    final daysCount = AzDates.daysInMonth(year, month);
+    final existingByDay = <int, ShiftAssignment>{};
+    for (final a in _assignments) {
+      if (a.roomId == roomId && a.year == year && a.month == month) {
+        existingByDay[a.day] = a;
+      }
+    }
+    var created = false;
+    final seedFromConfirmed = existingByDay.isEmpty && !cfg.isPublished;
+    final full = <ShiftAssignment>[];
+    for (var day = 1; day <= daysCount; day++) {
+      final ex = existingByDay[day];
+      if (ex != null) {
+        full.add(ex);
+        continue;
+      }
+      final wd = DateTime(year, month, day).weekday;
+      final isWeekend = wd == DateTime.saturday || wd == DateTime.sunday;
+      final isSpecial = cfg.specialDays.contains(day);
+      final times = _shiftTimesForDay(room, year, month, day, isSpecial);
+      final seededUserId = seedFromConfirmed
+          ? confirmedClaimerForDay(roomId, year, month, day)
+          : null;
+      final slot = ShiftAssignment(
+        id: 'sa_${roomId}_${year}_${month}_$day',
+        roomId: roomId,
+        year: year,
+        month: month,
+        day: day,
+        userId: seededUserId,
+        shiftKind: room.shiftKind,
+        startTime: times[0],
+        endTime: times[1],
+        isSpecialDay: isSpecial,
+        isWeekend: isWeekend,
+        isPublished: cfg.isPublished,
+      );
+      _assignments.add(slot);
+      full.add(slot);
+      created = true;
+    }
+    full.sort((a, b) => a.day.compareTo(b.day));
+    if (created && persistIfCreated) {
+      _syncRemote('replace_room_month_assignments', {
+        'roomId': roomId,
+        'year': year,
+        'month': month,
+        'assignments': full.map((e) => e.toJson()).toList(),
+      });
+    }
+    return full;
+  }
+
+  /// Automatically copies a member's confirmed days into the room's working schedule ("Xüsusi bölmə").
+  void _syncConfirmedMemberDaysToDraft(
+    String roomId,
+    int year,
+    int month,
+    String userId,
+    Map<int, bool> dayStatuses,
+  ) {
+    final cfg = scheduleConfigFor(roomId, year, month);
+    if (cfg.isPublished) return;
+    ensureMonthAssignmentsExist(roomId, year, month);
+    final updatedMonth = <ShiftAssignment>[];
+    for (var i = 0; i < _assignments.length; i++) {
+      final a = _assignments[i];
+      if (a.roomId != roomId || a.year != year || a.month != month) continue;
+      if (dayStatuses[a.day] == true && a.userId == null) {
+        final filled = a.copyWith(userId: userId, markedAbsent: false);
+        _assignments[i] = filled;
+        updatedMonth.add(filled);
+      } else {
+        updatedMonth.add(a);
+      }
+    }
+    updatedMonth.sort((a, b) => a.day.compareTo(b.day));
+    _syncRemote('replace_room_month_assignments', {
+      'roomId': roomId,
+      'year': year,
+      'month': month,
+      'assignments': updatedMonth.map((e) => e.toJson()).toList(),
+    });
+  }
+
+  /// Assigns, reassigns, or clears a specific day in a room's month (works both before and after publishing).
+  void manuallyAssignDay({
+    required String roomId,
+    required int year,
+    required int month,
+    required int day,
+    required String? newUserId,
+  }) {
+    final full = ensureMonthAssignmentsExist(
+      roomId,
+      year,
+      month,
+      persistIfCreated: true,
+    );
+    final target = full.firstWhere((a) => a.day == day);
+    manuallyAssignShift(target.id, newUserId);
+  }
+
+  /// Swaps the assignees of two days in a room's month (works both before and after publishing).
+  void swapRoomDays({
+    required String roomId,
+    required int year,
+    required int month,
+    required int dayA,
+    required int dayB,
+  }) {
+    if (dayA == dayB) return;
+    final full = ensureMonthAssignmentsExist(
+      roomId,
+      year,
+      month,
+      persistIfCreated: true,
+    );
+    final a = full.firstWhere((x) => x.day == dayA);
+    final b = full.firstWhere((x) => x.day == dayB);
+    swapTwoAssignments(a.id, b.id);
+  }
+
+  /// Toggles special-day marker on a day in a room's month (creates slot if missing).
+  void toggleSpecialDayForDate({
+    required String roomId,
+    required int year,
+    required int month,
+    required int day,
+  }) {
+    final full = ensureMonthAssignmentsExist(
+      roomId,
+      year,
+      month,
+      persistIfCreated: true,
+    );
+    final target = full.firstWhere((a) => a.day == day);
+    toggleSpecialDayOnAssignment(target.id);
+  }
+
   void publishRoomSchedule(String roomId, int year, int month) {
     final room = roomById(roomId);
     if (room == null) return;
+    ensureMonthAssignmentsExist(roomId, year, month);
     final updatedMonth = <ShiftAssignment>[];
     for (var i = 0; i < _assignments.length; i++) {
       final a = _assignments[i];
@@ -2190,6 +2395,7 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
         updatedMonth.add(pub);
       }
     }
+    updatedMonth.sort((a, b) => a.day.compareTo(b.day));
     _syncRemote('replace_room_month_assignments', {
       'roomId': roomId,
       'year': year,

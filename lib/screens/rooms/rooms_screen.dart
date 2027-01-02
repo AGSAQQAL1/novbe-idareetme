@@ -189,42 +189,63 @@ class _RoomsScreenState extends State<RoomsScreen> {
                   ),
                 ),
                 const SizedBox(height: 10),
+                SizedBox(
+                  width: double.infinity,
+                  child: ElevatedButton.icon(
+                    onPressed: () => Navigator.of(context).push(
+                      MaterialPageRoute(
+                        builder: (_) => const CreateRoomScreen(),
+                      ),
+                    ),
+                    icon: const Icon(Icons.add_rounded, size: 20),
+                    label: Text(
+                      state.tr('create_room'),
+                      style: const TextStyle(
+                        fontSize: 13.5,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: AppColors.buttonBlue,
+                      minimumSize: const Size(double.infinity, 44),
+                      padding: const EdgeInsets.symmetric(horizontal: 14),
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(14),
+                      ),
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 10),
                 Row(
                   children: [
-                    // Unified search switcher: Rooms vs All Registered Users
-                    ChoiceChip(
-                      label: Text('${state.tr('rooms')} (${rooms.length})'),
-                      selected: !_showUsersTab,
-                      onSelected: (_) => setState(() => _showUsersTab = false),
-                    ),
-                    const SizedBox(width: 8),
-                    ChoiceChip(
-                      label: Text('${state.tr('users')} (${users.length})'),
-                      selected: _showUsersTab,
-                      onSelected: (_) => setState(() => _showUsersTab = true),
-                    ),
-                    const Spacer(),
-                    ElevatedButton.icon(
-                      onPressed: () => Navigator.of(context).push(
-                        MaterialPageRoute(
-                          builder: (_) => const CreateRoomScreen(),
+                    // Unified search switcher: Rooms vs Users in one clean row
+                    Expanded(
+                      child: ChoiceChip(
+                        label: SizedBox(
+                          width: double.infinity,
+                          child: Text(
+                            '${state.tr('rooms')} (${rooms.length})',
+                            textAlign: TextAlign.center,
+                            overflow: TextOverflow.ellipsis,
+                          ),
                         ),
+                        selected: !_showUsersTab,
+                        onSelected: (_) => setState(() => _showUsersTab = false),
                       ),
-                      icon: const Icon(Icons.add_rounded, size: 17),
-                      label: Text(
-                        state.tr('create_room'),
-                        style: const TextStyle(
-                          fontSize: 11.5,
-                          fontWeight: FontWeight.w700,
+                    ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: ChoiceChip(
+                        label: SizedBox(
+                          width: double.infinity,
+                          child: Text(
+                            '${state.tr('users')} (${users.length})',
+                            textAlign: TextAlign.center,
+                            overflow: TextOverflow.ellipsis,
+                          ),
                         ),
-                      ),
-                      style: ElevatedButton.styleFrom(
-                        backgroundColor: AppColors.buttonBlue,
-                        minimumSize: const Size(0, 38),
-                        padding: const EdgeInsets.symmetric(horizontal: 12),
-                        shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(20),
-                        ),
+                        selected: _showUsersTab,
+                        onSelected: (_) => setState(() => _showUsersTab = true),
                       ),
                     ),
                   ],

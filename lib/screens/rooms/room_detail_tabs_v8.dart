@@ -751,6 +751,281 @@ class SpecialManagementTabV8 extends StatelessWidget {
     required this.onJumpToInfoShifts,
   });
 
+  /// Builds the display list of 1..daysInMonth for Xüsusi bölmə.
+  /// If no assignment docs exist yet for an unpublished month, overlays confirmed availabilities
+  /// so previously confirmed votes appear immediately without needing a manual generate step.
+  List<_SpecialDaySlot> _buildSlots(
+    AppState state,
+    MonthlyScheduleConfig config,
+    List<ShiftAssignment> rawAssignments,
+  ) {
+    final daysCount = AzDates.daysInMonth(year, month);
+    final byDay = <int, ShiftAssignment>{
+      for (final a in rawAssignments) a.day: a,
+    };
+    final overlayConfirmed = byDay.isEmpty && !config.isPublished;
+    final hrs = room.shiftHoursConfig;
+    final slots = <_SpecialDaySlot>[];
+    for (var day = 1; day <= daysCount; day++) {
+      final ex = byDay[day];
+      final isSpecial =
+          (ex?.isSpecialDay ?? false) || config.specialDays.contains(day);
+      final wd = DateTime(year, month, day).weekday;
+      final dateIso =
+          '${year.toString().padLeft(4, '0')}-${month.toString().padLeft(2, '0')}-${day.toString().padLeft(2, '0')}';
+      String startTime = ex?.startTime ?? room.shiftKind.defaultStart;
+      String endTime = ex?.endTime ?? room.shiftKind.defaultEnd;
+      if (ex == null && hrs != null) {
+        if (isSpecial) {
+          final sp = hrs.specialEntries.where((e) => e.dateIso == dateIso);
+          if (sp.isNotEmpty) {
+            startTime = sp.first.startTime;
+            endTime = sp.first.endTime;
+          } else {
+            startTime = hrs.weekdayStart;
+            endTime = hrs.weekdayEnd;
+          }
+        } else if (wd == DateTime.saturday) {
+          startTime = hrs.saturdayStart;
+          endTime = hrs.saturdayEnd;
+        } else if (wd == DateTime.sunday) {
+          startTime = hrs.sundayStart;
+          endTime = hrs.sundayEnd;
+        } else {
+          startTime = hrs.weekdayStart;
+          endTime = hrs.weekdayEnd;
+        }
+      }
+      final effectiveUserId = ex != null
+          ? ex.userId
+          : (overlayConfirmed
+              ? state.confirmedClaimerForDay(room.id, year, month, day)
+              : null);
+      slots.add(
+        _SpecialDaySlot(
+          day: day,
+          userId: effectiveUserId,
+          startTime: startTime,
+          endTime: endTime,
+          isSpecialDay: isSpecial,
+          isSaturday: wd == DateTime.saturday,
+          isSunday: wd == DateTime.sunday,
+          markedAbsent: ex?.markedAbsent ?? false,
+          existingAssignment: ex,
+        ),
+      );
+    }
+    return slots;
+  }
+
+  void _openDayEditSheet(
+    BuildContext context,
+    _SpecialDaySlot slot,
+    List<_SpecialDaySlot> allSlots,
+  ) {
+    final state = context.read<AppState>();
+    final date = DateTime(year, month, slot.day);
+    final currentUser =
+        slot.userId != null ? state.userById(slot.userId!) : null;
+    showModalBottomSheet(
+      context: context,
+      isScrollControlled: true,
+      builder: (ctx) => SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(18, 18, 18, 22),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                '${AzDates.fullNumeric(date)} — Növbəni idarə et',
+                style:
+                    const TextStyle(fontSize: 16.5, fontWeight: FontWeight.w800),
+              ),
+              const SizedBox(height: 4),
+              Text(
+                currentUser != null
+                    ? 'Hazırda: ${currentUser.fullName} (${slot.startTime}–${slot.endTime})'
+                    : 'Hazırda: Boş gün (${slot.startTime}–${slot.endTime})',
+                style: TextStyle(fontSize: 12.5, color: context.mutedText),
+              ),
+              const SizedBox(height: 12),
+              Row(
+                children: [
+                  Expanded(
+                    child: OutlinedButton.icon(
+                      onPressed: () {
+                        state.toggleSpecialDayForDate(
+                          roomId: room.id,
+                          year: year,
+                          month: month,
+                          day: slot.day,
+                        );
+                        Navigator.pop(ctx);
+                        onToast(slot.isSpecialDay
+                            ? 'Xüsusi gün işarəsi silindi.'
+                            : 'Bu gün xüsusi gün kimi işarələndi.');
+                      },
+                      icon: const Icon(Icons.star_outline_rounded, size: 17),
+                      label: Text(
+                        slot.isSpecialDay ? 'Xüsusi günü sil' : 'Xüsusi gün et',
+                        style: const TextStyle(fontSize: 12),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: OutlinedButton.icon(
+                      onPressed: () {
+                        Navigator.pop(ctx);
+                        _openSwapDaySheet(context, slot, allSlots);
+                      },
+                      icon: const Icon(Icons.swap_horiz_rounded, size: 17),
+                      label: const Text('Günlə dəyiş',
+                          style: TextStyle(fontSize: 12)),
+                    ),
+                  ),
+                ],
+              ),
+              if (slot.userId != null) ...[
+                const SizedBox(height: 6),
+                ListTile(
+                  contentPadding: EdgeInsets.zero,
+                  leading: const Icon(Icons.remove_circle_outline,
+                      color: AppColors.red),
+                  title: const Text(
+                    'Növbədən çıxar / boş saxla',
+                    style: TextStyle(
+                      color: AppColors.red,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                  onTap: () {
+                    state.manuallyAssignDay(
+                      roomId: room.id,
+                      year: year,
+                      month: month,
+                      day: slot.day,
+                      newUserId: null,
+                    );
+                    Navigator.pop(ctx);
+                    onToast(
+                        'Növbədən çıxarıldı və əməkdaşa bildiriş göndərildi.');
+                  },
+                ),
+              ],
+              const Divider(height: 12),
+              const Padding(
+                padding: EdgeInsets.only(bottom: 6),
+                child: Text(
+                  'Bu günə iştirakçı yaz / başqa istifadəçiyə ver:',
+                  style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
+                ),
+              ),
+              Flexible(
+                child: ListView(
+                  shrinkWrap: true,
+                  children: room.memberIds.map((uid) {
+                    final u = state.userById(uid);
+                    final selected = slot.userId == uid;
+                    return ListTile(
+                      contentPadding:
+                          const EdgeInsets.symmetric(horizontal: 4),
+                      leading: AvatarBadge(
+                        initials: u?.initials ?? 'İ',
+                        size: 32,
+                        avatar: state.avatarById(u?.avatarId),
+                        imageBase64: u?.profileImageBase64,
+                      ),
+                      title: Text(u?.fullName ?? uid),
+                      subtitle: Text(u?.specialty ?? ''),
+                      trailing: selected
+                          ? const Icon(Icons.check_circle_rounded,
+                              color: AppColors.green)
+                          : null,
+                      onTap: () {
+                        state.manuallyAssignDay(
+                          roomId: room.id,
+                          year: year,
+                          month: month,
+                          day: slot.day,
+                          newUserId: uid,
+                        );
+                        Navigator.pop(ctx);
+                        onToast(
+                            'Növbə yeniləndi və aidiyyəti iştirakçılara bildiriş getdi.');
+                      },
+                    );
+                  }).toList(),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  void _openSwapDaySheet(
+    BuildContext context,
+    _SpecialDaySlot source,
+    List<_SpecialDaySlot> allSlots,
+  ) {
+    final state = context.read<AppState>();
+    final others = allSlots.where((s) => s.day != source.day).toList();
+    showModalBottomSheet(
+      context: context,
+      builder: (ctx) => SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.all(18),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                '${source.day} ${AzDates.shortMonths[month - 1]} növbəsini hansı günlə dəyişək?',
+                style:
+                    const TextStyle(fontSize: 15.5, fontWeight: FontWeight.w800),
+              ),
+              const SizedBox(height: 10),
+              Flexible(
+                child: ListView(
+                  shrinkWrap: true,
+                  children: others.map((target) {
+                    final u = target.userId != null
+                        ? state.userById(target.userId!)?.fullName ??
+                            target.userId!
+                        : 'Boş gün';
+                    return ListTile(
+                      leading: const Icon(Icons.swap_horiz_rounded),
+                      title: Text(
+                        '${target.day} ${AzDates.shortMonths[month - 1]}',
+                        style: const TextStyle(fontWeight: FontWeight.w700),
+                      ),
+                      subtitle: Text(u),
+                      onTap: () {
+                        state.swapRoomDays(
+                          roomId: room.id,
+                          year: year,
+                          month: month,
+                          dayA: source.day,
+                          dayB: target.day,
+                        );
+                        Navigator.pop(ctx);
+                        onToast(
+                            'Növbələrin yeri dəyişdirildi və bildirişlər göndərildi!');
+                      },
+                    );
+                  }).toList(),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final state = context.watch<AppState>();
@@ -758,11 +1033,32 @@ class SpecialManagementTabV8 extends StatelessWidget {
     final isOwnerOrAdmin = room.ownerId == uid || state.isCurrentAdmin;
     final ownerEnrolled = room.memberIds.contains(room.ownerId);
     final config = state.scheduleConfigFor(room.id, year, month);
-    final assignments = state.assignmentsForRoomMonth(room.id, year, month);
+    final rawAssignments = state.assignmentsForRoomMonth(room.id, year, month);
+    final slots = _buildSlots(state, config, rawAssignments);
+    final effectiveAssignments = rawAssignments.isNotEmpty
+        ? rawAssignments
+        : slots
+            .map(
+              (s) => ShiftAssignment(
+                id: 'preview_${room.id}_${year}_${month}_${s.day}',
+                roomId: room.id,
+                year: year,
+                month: month,
+                day: s.day,
+                userId: s.userId,
+                shiftKind: room.shiftKind,
+                startTime: s.startTime,
+                endTime: s.endTime,
+                isSpecialDay: s.isSpecialDay,
+                isWeekend: s.isSaturday || s.isSunday,
+                isPublished: config.isPublished,
+              ),
+            )
+            .toList();
     final histSpec = state.historicalSpecialDaysForRoom(room.id, year, month);
     final stats = FairScheduler.computeStats(
       room.memberIds,
-      assignments,
+      effectiveAssignments,
       historicalSpecial: histSpec,
     );
 
@@ -771,6 +1067,12 @@ class SpecialManagementTabV8 extends StatelessWidget {
         .toList();
     final pendingIds =
         room.memberIds.where((mid) => !confirmedIds.contains(mid)).toList();
+    final pendingSwaps = state.allSwaps
+        .where((s) => s.roomId == room.id && s.status == SwapStatus.pending)
+        .toList();
+    final daysCount = AzDates.daysInMonth(year, month);
+    final firstWeekday = DateTime(year, month, 1).weekday;
+    final filledCount = slots.where((s) => s.userId != null).length;
 
     return ListView(
       padding: const EdgeInsets.fromLTRB(16, 12, 16, 30),
@@ -781,8 +1083,8 @@ class SpecialManagementTabV8 extends StatelessWidget {
           month: month,
           onShiftMonth: onShiftMonth,
           subtitle: config.isPublished
-              ? 'Dərc edilib'
-              : 'İdarəetmə / Qaralama rejimi',
+              ? 'Dərc edilib — istədiyiniz vaxt redaktə edə bilərsiniz'
+              : 'Qaralama — təsdiq edənlər avtomatik bura düşür',
           subtitleColor:
               config.isPublished ? AppColors.green : AppColors.purple,
         ),
@@ -913,6 +1215,7 @@ class SpecialManagementTabV8 extends StatelessWidget {
                         initials: u?.initials ?? 'İ',
                         size: 28,
                         avatar: state.avatarById(u?.avatarId),
+                        imageBase64: u?.profileImageBase64,
                       ),
                       const SizedBox(width: 8),
                       Expanded(
@@ -929,8 +1232,7 @@ class SpecialManagementTabV8 extends StatelessWidget {
                         bgColor: voted
                             ? AppColors.greenSoft
                             : AppColors.redSoft,
-                        textColor:
-                            voted ? AppColors.green : AppColors.red,
+                        textColor: voted ? AppColors.green : AppColors.red,
                       ),
                     ],
                   ),
@@ -960,7 +1262,155 @@ class SpecialManagementTabV8 extends StatelessWidget {
         ),
         const SizedBox(height: 12),
 
-        // 4) Auto Distribute + Təsdiqlə və Dərc Et
+        // 4) Interactive Calendar Grid (same format as Cədvəl, live votes + manual edit)
+        Container(
+          padding: const EdgeInsets.all(14),
+          decoration: BoxDecoration(
+            color: context.cardBg,
+            borderRadius: BorderRadius.circular(18),
+            border: Border.all(color: context.softBorder),
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  const Expanded(
+                    child: Text(
+                      'İdarəetmə Cədvəli',
+                      style:
+                          TextStyle(fontSize: 15, fontWeight: FontWeight.w800),
+                    ),
+                  ),
+                  StatusPill(
+                    text: '$filledCount / $daysCount gün dolu',
+                    bgColor: filledCount == daysCount
+                        ? AppColors.greenSoft
+                        : context.tintBlueBg,
+                    textColor: filledCount == daysCount
+                        ? AppColors.green
+                        : AppColors.primaryBlue,
+                  ),
+                ],
+              ),
+              const SizedBox(height: 4),
+              Text(
+                'İştirakçı təsdiqləyən kimi növbəsi avtomatik bura düşür. İstənilən günə toxunaraq çıxara, boş günə yaza və ya başqa gün/şəxslə dəyişə bilərsiniz.',
+                style: TextStyle(fontSize: 11.5, color: context.mutedText),
+              ),
+              const SizedBox(height: 10),
+              Row(
+                children: AzDates.weekdaysShort
+                    .map(
+                      (d) => Expanded(
+                        child: Center(
+                          child: Text(
+                            d,
+                            style: TextStyle(
+                              fontSize: 12,
+                              fontWeight: FontWeight.w700,
+                              color: context.mutedText,
+                            ),
+                          ),
+                        ),
+                      ),
+                    )
+                    .toList(),
+              ),
+              const SizedBox(height: 8),
+              GridView.builder(
+                shrinkWrap: true,
+                physics: const NeverScrollableScrollPhysics(),
+                gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+                  crossAxisCount: 7,
+                  mainAxisSpacing: 6,
+                  crossAxisSpacing: 6,
+                  childAspectRatio: 0.92,
+                ),
+                itemCount: (firstWeekday - 1) + daysCount,
+                itemBuilder: (_, idx) {
+                  if (idx < firstWeekday - 1) return const SizedBox.shrink();
+                  final day = idx - (firstWeekday - 1) + 1;
+                  final slot = slots[day - 1];
+                  final borderColor = v8DayBorderColor(
+                    year: year,
+                    month: month,
+                    day: day,
+                    isSpecial: slot.isSpecialDay,
+                  );
+                  final u = slot.userId != null
+                      ? state.userById(slot.userId!)
+                      : null;
+                  final pColor = slot.userId != null
+                      ? participantColor(slot.userId!)
+                      : AppColors.red;
+
+                  return InkWell(
+                    borderRadius: BorderRadius.circular(12),
+                    onTap: () => _openDayEditSheet(context, slot, slots),
+                    child: Container(
+                      decoration: BoxDecoration(
+                        color: slot.userId == null
+                            ? Colors.transparent
+                            : pColor.withValues(alpha: 0.16),
+                        borderRadius: BorderRadius.circular(12),
+                        border: Border.all(
+                          color: borderColor ??
+                              (slot.userId != null
+                                  ? pColor.withValues(alpha: 0.6)
+                                  : context.softBorder),
+                          width: (borderColor != null || slot.userId != null)
+                              ? 2.0
+                              : 0.9,
+                        ),
+                      ),
+                      child: Column(
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        children: [
+                          Text(
+                            '$day',
+                            style: TextStyle(
+                              fontSize: 13,
+                              fontWeight: slot.userId != null
+                                  ? FontWeight.w800
+                                  : FontWeight.w600,
+                              color: slot.userId != null
+                                  ? pColor
+                                  : context.primaryText,
+                            ),
+                          ),
+                          if (u != null)
+                            Text(
+                              u.initials,
+                              style: TextStyle(
+                                fontSize: 9.5,
+                                fontWeight: FontWeight.w800,
+                                color: pColor,
+                              ),
+                            )
+                          else if (config.isPublished)
+                            const Text(
+                              '—',
+                              style: TextStyle(
+                                fontSize: 10,
+                                fontWeight: FontWeight.w800,
+                                color: AppColors.red,
+                              ),
+                            ),
+                        ],
+                      ),
+                    ),
+                  );
+                },
+              ),
+              const SizedBox(height: 12),
+              _v8LegendBar(context),
+            ],
+          ),
+        ),
+        const SizedBox(height: 12),
+
+        // 5) Publish / Update & Export (NO Auto Fair Distribute button)
         Container(
           padding: const EdgeInsets.all(14),
           decoration: BoxDecoration(
@@ -972,108 +1422,446 @@ class SpecialManagementTabV8 extends StatelessWidget {
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               const Text(
-                'Cədvəl Qurma və Dərc Etmə',
+                'Təsdiq və Dərc',
                 style: TextStyle(fontSize: 15, fontWeight: FontWeight.w800),
               ),
-              const SizedBox(height: 6),
+              const SizedBox(height: 5),
               Text(
-                'Minimum istirahət intervalı yeni ay elanı yaradılarkən təyin olunur. Dərc edildikdə cədvəl rəsmi olaraq "Məlumat və Növbələr" tabına köçürülür.',
+                config.isPublished
+                    ? 'Cədvəl artıq dərc olunub. Etdiyiniz hər dəyişiklik dərhal "Məlumat və Növbələr" tabına yazılır və istənilən vaxt yeniləyə bilərsiniz.'
+                    : 'Dərc etdikdə cədvəl rəsmi olaraq "Məlumat və Növbələr" tabına köçürülür. Dərcdən sonra da istənilən vaxt redaktə edə bilərsiniz.',
                 style: TextStyle(fontSize: 11.5, color: context.mutedText),
               ),
               const SizedBox(height: 10),
               ElevatedButton.icon(
                 onPressed: () {
-                  final res = state.generateFairSchedule(
-                    roomId: room.id,
-                    year: year,
-                    month: month,
-                  );
-                  onToast(res.emptyDays.isEmpty
-                      ? 'Ədalətli cədvəl hazırlandı! Aşağıda yoxlayıb dərc edin.'
-                      : 'Cədvəl hazırlandı (${res.emptyDays.length} boş gün var).');
+                  state.publishRoomSchedule(room.id, year, month);
+                  onToast(config.isPublished
+                      ? 'Dəyişikliklər yeniləndi və dərc edildi!'
+                      : 'Cədvəl təsdiqləndi və "Məlumat və Növbələr" tabına köçürüldü!');
+                  onJumpToInfoShifts();
                 },
-                icon: const Icon(Icons.auto_fix_high_rounded, size: 18),
-                label: const Text('Avtomatik Ədalətli Bölüşdür'),
-                style: ElevatedButton.styleFrom(
-                  backgroundColor: AppColors.primaryBlue,
-                  minimumSize: const Size(double.infinity, 44),
-                ),
-              ),
-              const SizedBox(height: 8),
-              ElevatedButton.icon(
-                onPressed: assignments.isEmpty
-                    ? null
-                    : () {
-                        state.publishRoomSchedule(room.id, year, month);
-                        onToast(
-                            'Cədvəl təsdiqləndi və "Məlumat və Növbələr" tabına köçürüldü!');
-                        onJumpToInfoShifts();
-                      },
                 icon: const Icon(Icons.publish_rounded, size: 18),
-                label: const Text(
-                  'Təsdiqlə və Dərc Et',
-                  style: TextStyle(fontWeight: FontWeight.w800),
+                label: Text(
+                  config.isPublished
+                      ? 'Yenilə və Dərc Et'
+                      : 'Təsdiqlə və Dərc Et',
+                  style: const TextStyle(fontWeight: FontWeight.w800),
                 ),
                 style: ElevatedButton.styleFrom(
                   backgroundColor: AppColors.green,
                   minimumSize: const Size(double.infinity, 48),
                 ),
               ),
-              if (assignments.isNotEmpty) ...[
-                const SizedBox(height: 8),
-                Row(
-                  children: [
-                    Expanded(
-                      child: OutlinedButton.icon(
-                        onPressed: () async {
-                          final file = await ExportService.exportPdf(
-                            room: room,
-                            year: year,
-                            month: month,
-                            assignments: assignments,
-                            stats: stats,
-                            userById: state.userById,
-                          );
-                          await ExportService.shareFile(
-                            file,
-                            '${room.name} — ${AzDates.monthYear(year, month)}',
-                          );
-                        },
-                        icon:
-                            const Icon(Icons.picture_as_pdf_outlined, size: 16),
-                        label:
-                            const Text('PDF', style: TextStyle(fontSize: 12)),
-                      ),
+              const SizedBox(height: 8),
+              Row(
+                children: [
+                  Expanded(
+                    child: OutlinedButton.icon(
+                      onPressed: () async {
+                        final file = await ExportService.exportPdf(
+                          room: room,
+                          year: year,
+                          month: month,
+                          assignments: effectiveAssignments,
+                          stats: stats,
+                          userById: state.userById,
+                        );
+                        await ExportService.shareFile(
+                          file,
+                          '${room.name} — ${AzDates.monthYear(year, month)}',
+                        );
+                      },
+                      icon: const Icon(Icons.picture_as_pdf_outlined, size: 16),
+                      label: const Text('PDF', style: TextStyle(fontSize: 12)),
                     ),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: OutlinedButton.icon(
-                        onPressed: () async {
-                          final file = await ExportService.exportCsv(
-                            room: room,
-                            year: year,
-                            month: month,
-                            assignments: assignments,
-                            stats: stats,
-                            userById: state.userById,
-                          );
-                          await ExportService.shareFile(
-                            file,
-                            '${room.name} — ${AzDates.monthYear(year, month)}',
-                          );
-                        },
-                        icon: const Icon(Icons.table_chart_outlined, size: 16),
-                        label:
-                            const Text('Excel', style: TextStyle(fontSize: 12)),
-                      ),
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: OutlinedButton.icon(
+                      onPressed: () async {
+                        final file = await ExportService.exportCsv(
+                          room: room,
+                          year: year,
+                          month: month,
+                          assignments: effectiveAssignments,
+                          stats: stats,
+                          userById: state.userById,
+                        );
+                        await ExportService.shareFile(
+                          file,
+                          '${room.name} — ${AzDates.monthYear(year, month)}',
+                        );
+                      },
+                      icon: const Icon(Icons.table_chart_outlined, size: 16),
+                      label:
+                          const Text('Excel', style: TextStyle(fontSize: 12)),
                     ),
-                  ],
-                ),
-              ],
+                  ),
+                ],
+              ),
             ],
           ),
         ),
+
+        // 6) Pending Swap Requests (if any)
+        if (pendingSwaps.isNotEmpty) ...[
+          const SizedBox(height: 12),
+          Container(
+            padding: const EdgeInsets.all(14),
+            decoration: BoxDecoration(
+              color: AppColors.amberSoft,
+              borderRadius: BorderRadius.circular(16),
+              border:
+                  Border.all(color: AppColors.amber.withValues(alpha: 0.45)),
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Text(
+                  'Gözləyən dəyişdirmə sorğuları',
+                  style: TextStyle(
+                    fontWeight: FontWeight.w700,
+                    color: AppColors.amberCard,
+                  ),
+                ),
+                const SizedBox(height: 8),
+                ...pendingSwaps.map((sw) {
+                  final from = state.userById(sw.fromUserId)?.fullName ?? '';
+                  final to = sw.toUserId != null
+                      ? state.userById(sw.toUserId!)?.fullName ?? ''
+                      : 'Hamı';
+                  return Row(
+                    children: [
+                      Expanded(
+                        child: Text(
+                          '$from → $to (${sw.note.isEmpty ? 'qeydsiz' : sw.note})',
+                          style: const TextStyle(
+                              fontSize: 12.5, color: Colors.black87),
+                        ),
+                      ),
+                      IconButton(
+                        icon: const Icon(Icons.check_circle,
+                            color: AppColors.green),
+                        onPressed: () =>
+                            state.resolveSwapRequest(sw.id, approve: true),
+                      ),
+                      IconButton(
+                        icon: const Icon(Icons.cancel, color: AppColors.red),
+                        onPressed: () =>
+                            state.resolveSwapRequest(sw.id, approve: false),
+                      ),
+                    ],
+                  );
+                }),
+              ],
+            ),
+          ),
+        ],
+
+        // 7) Restored Interactive Below-Calendar Shift List (tap to take / assign / remove / swap)
+        const SizedBox(height: 16),
+        Row(
+          children: [
+            Expanded(
+              child: Text(
+                'Aylıq Növbə Siyahısı',
+                style: TextStyle(
+                  fontSize: 16,
+                  fontWeight: FontWeight.w800,
+                  color: context.primaryText,
+                ),
+              ),
+            ),
+            if (rawAssignments.isNotEmpty)
+              IconButton(
+                tooltip: 'Cədvəli sıfırla',
+                icon: const Icon(Icons.delete_outline_rounded,
+                    size: 20, color: AppColors.red),
+                onPressed: () async {
+                  final ok = await showDialog<bool>(
+                    context: context,
+                    builder: (dCtx) => AlertDialog(
+                      title: const Text('Cədvəli sil'),
+                      content: Text(
+                        '${AzDates.monthYear(year, month)} ayı üçün cədvəli sıfırlamaq istədiyinizə əminsiniz?',
+                      ),
+                      actions: [
+                        TextButton(
+                          onPressed: () => Navigator.pop(dCtx, false),
+                          child: const Text('Ləğv et'),
+                        ),
+                        ElevatedButton(
+                          onPressed: () => Navigator.pop(dCtx, true),
+                          style: ElevatedButton.styleFrom(
+                            backgroundColor: AppColors.red,
+                            minimumSize: const Size(84, 40),
+                          ),
+                          child: const Text('Sil'),
+                        ),
+                      ],
+                    ),
+                  );
+                  if (ok == true) {
+                    state.deleteScheduleForMonth(room.id, year, month);
+                    onToast('Bu ayın cədvəli sıfırlandı.');
+                  }
+                },
+              ),
+          ],
+        ),
+        const SizedBox(height: 6),
+        ...slots.map((s) {
+          final assignedUser =
+              s.userId != null ? state.userById(s.userId!) : null;
+          final isEmpty = s.userId == null;
+          final pColor =
+              s.userId != null ? participantColor(s.userId!) : AppColors.red;
+          return InkWell(
+            borderRadius: BorderRadius.circular(14),
+            onTap: () => _openDayEditSheet(context, s, slots),
+            child: Container(
+              margin: const EdgeInsets.only(bottom: 8),
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+              decoration: BoxDecoration(
+                color: isEmpty
+                    ? AppColors.redSoft
+                        .withValues(alpha: context.isDark ? 0.2 : 0.7)
+                    : pColor.withValues(alpha: context.isDark ? 0.14 : 0.08),
+                borderRadius: BorderRadius.circular(14),
+                border: Border.all(
+                  color: v8DayBorderColor(
+                        year: year,
+                        month: month,
+                        day: s.day,
+                        isSpecial: s.isSpecialDay,
+                      ) ??
+                      (isEmpty
+                          ? AppColors.red.withValues(alpha: 0.45)
+                          : pColor.withValues(alpha: 0.4)),
+                  width: (s.isSpecialDay || s.isSaturday || s.isSunday)
+                      ? 1.8
+                      : 1.1,
+                ),
+              ),
+              child: Row(
+                children: [
+                  Container(
+                    width: 4.5,
+                    height: 36,
+                    margin: const EdgeInsets.only(right: 8),
+                    decoration: BoxDecoration(
+                      color: isEmpty ? AppColors.red : pColor,
+                      borderRadius: BorderRadius.circular(4),
+                    ),
+                  ),
+                  SizedBox(
+                    width: 58,
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          '${s.day} ${AzDates.shortMonths[month - 1]}',
+                          style: TextStyle(
+                            fontWeight: FontWeight.w700,
+                            fontSize: 13,
+                            color: context.primaryText,
+                          ),
+                        ),
+                        Text(
+                          s.startTime,
+                          style: TextStyle(
+                              fontSize: 11, color: context.mutedText),
+                        ),
+                      ],
+                    ),
+                  ),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        if (isEmpty)
+                          const StatusPill(
+                            text: 'Boş Gün',
+                            bgColor: AppColors.red,
+                            textColor: Colors.white,
+                          )
+                        else
+                          Row(
+                            children: [
+                              Container(
+                                width: 8,
+                                height: 8,
+                                margin: const EdgeInsets.only(right: 6),
+                                decoration: BoxDecoration(
+                                  color: pColor,
+                                  shape: BoxShape.circle,
+                                ),
+                              ),
+                              Expanded(
+                                child: Text(
+                                  assignedUser?.fullName ?? s.userId!,
+                                  style: TextStyle(
+                                    fontWeight: FontWeight.w800,
+                                    fontSize: 13.5,
+                                    color: pColor,
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                        const SizedBox(height: 3),
+                        Wrap(
+                          spacing: 4,
+                          runSpacing: 2,
+                          children: [
+                            if (s.isSaturday)
+                              const StatusPill(
+                                text: 'Şənbə',
+                                bgColor: Color(0xFFFEF9C3),
+                                textColor: Color(0xFFA16207),
+                              ),
+                            if (s.isSunday)
+                              const StatusPill(
+                                text: 'Bazar',
+                                bgColor: AppColors.redSoft,
+                                textColor: Color(0xFFDC2626),
+                              ),
+                            if (s.isSpecialDay)
+                              const StatusPill(
+                                text: 'Xüsusi gün',
+                                bgColor: AppColors.purpleSoft,
+                                textColor: AppColors.purple,
+                              ),
+                            if (s.markedAbsent)
+                              const StatusPill(
+                                text: 'Gələ bilmir',
+                                bgColor: AppColors.redSoft,
+                                textColor: AppColors.red,
+                              ),
+                          ],
+                        ),
+                      ],
+                    ),
+                  ),
+                  if (isEmpty && ownerEnrolled && isOwnerOrAdmin)
+                    TextButton(
+                      onPressed: () {
+                        state.manuallyAssignDay(
+                          roomId: room.id,
+                          year: year,
+                          month: month,
+                          day: s.day,
+                          newUserId: uid,
+                        );
+                        onToast('${s.day} ${AzDates.shortMonths[month - 1]} növbəsini götürdünüz!');
+                      },
+                      child: const Text('Götür'),
+                    ),
+                  IconButton(
+                    tooltip: 'Dəyiş / Redaktə et',
+                    icon: const Icon(Icons.edit_outlined, size: 19),
+                    onPressed: () => _openDayEditSheet(context, s, slots),
+                  ),
+                ],
+              ),
+            ),
+          );
+        }),
+
+        // 8) 5-Metric Member Shift Statistics
+        if (stats.isNotEmpty) ...[
+          const SizedBox(height: 14),
+          Text(
+            state.tr('fairness_stats'),
+            style: TextStyle(
+              fontSize: 15.5,
+              fontWeight: FontWeight.w800,
+              color: context.primaryText,
+            ),
+          ),
+          const SizedBox(height: 8),
+          Container(
+            padding: const EdgeInsets.all(14),
+            decoration: BoxDecoration(
+              color: context.cardBg,
+              borderRadius: BorderRadius.circular(16),
+              border: Border.all(color: context.softBorder),
+            ),
+            child: Column(
+              children: stats.map((st) {
+                final u = state.userById(st.userId);
+                return Container(
+                  margin: const EdgeInsets.only(bottom: 8),
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                  decoration: BoxDecoration(
+                    color: context.tintBlueBg,
+                    borderRadius: BorderRadius.circular(10),
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        u?.fullName ?? st.userId,
+                        style: const TextStyle(
+                          fontWeight: FontWeight.w700,
+                          fontSize: 13.5,
+                        ),
+                      ),
+                      const SizedBox(height: 4),
+                      Wrap(
+                        spacing: 10,
+                        runSpacing: 4,
+                        children: [
+                          Text('Ümumi: ${st.total}',
+                              style: const TextStyle(
+                                  fontSize: 11.5, fontWeight: FontWeight.w700)),
+                          Text('Adi: ${st.weekday}',
+                              style: const TextStyle(fontSize: 11.5)),
+                          Text('Şənbə: ${st.saturday}',
+                              style: const TextStyle(
+                                  fontSize: 11.5, color: Color(0xFFA16207))),
+                          Text('Bazar: ${st.sunday}',
+                              style: const TextStyle(
+                                  fontSize: 11.5, color: Color(0xFFDC2626))),
+                          Text('Xüsusi: ${st.specialDays}',
+                              style: const TextStyle(
+                                  fontSize: 11.5, color: AppColors.purple)),
+                        ],
+                      ),
+                    ],
+                  ),
+                );
+              }).toList(),
+            ),
+          ),
+        ],
       ],
     );
   }
+}
+
+class _SpecialDaySlot {
+  final int day;
+  final String? userId;
+  final String startTime;
+  final String endTime;
+  final bool isSpecialDay;
+  final bool isSaturday;
+  final bool isSunday;
+  final bool markedAbsent;
+  final ShiftAssignment? existingAssignment;
+
+  const _SpecialDaySlot({
+    required this.day,
+    required this.userId,
+    required this.startTime,
+    required this.endTime,
+    required this.isSpecialDay,
+    required this.isSaturday,
+    required this.isSunday,
+    required this.markedAbsent,
+    required this.existingAssignment,
+  });
 }

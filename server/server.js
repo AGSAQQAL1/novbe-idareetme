@@ -945,7 +945,11 @@ app.post('/api/sync/batch', requireAuth, async (req, res) => {
             }
           }
         }
-        await db.collection(collection).doc(String(id)).set(data, { merge: true });
+        if (collection === 'availabilities' || collection === 'configs') {
+          await db.collection(collection).doc(String(id)).set(data);
+        } else {
+          await db.collection(collection).doc(String(id)).set(data, { merge: true });
+        }
         break;
       }
       case 'delete_doc': {
