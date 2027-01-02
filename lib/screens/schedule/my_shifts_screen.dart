@@ -800,15 +800,15 @@ class _MyShiftsScreenState extends State<MyShiftsScreen> {
 
                     Border? cellBorder;
                     if (isConflict) {
-                      cellBorder = Border.all(color: AppColors.red, width: 2.4);
+                      cellBorder = Border.all(color: AppColors.red, width: 2.8);
                     } else if (isSat) {
-                      // Saturday: light yellow border
+                      // 6th day (Saturday): YELLOW border
                       cellBorder = Border.all(
-                          color: const Color(0xFFFACC15), width: 1.8);
+                          color: const Color(0xFFEAB308), width: 2.0);
                     } else if (isSun) {
-                      // Sunday: dark yellow / amber-gold border
+                      // 7th day (Sunday): RED border
                       cellBorder = Border.all(
-                          color: const Color(0xFFB45309), width: 2.0);
+                          color: const Color(0xFFDC2626), width: 2.0);
                     } else if (hasShift && !isSelected) {
                       cellBorder = Border.all(
                         color: primaryColor.withValues(alpha: 0.5),
@@ -927,12 +927,16 @@ class _MyShiftsScreenState extends State<MyShiftsScreen> {
                       ),
                     ),
                     const _LegendDot(
-                      color: Color(0xFFFACC15),
+                      color: Color(0xFFEAB308),
                       label: 'Şənbə',
                     ),
                     const _LegendDot(
-                      color: Color(0xFFB45309),
+                      color: Color(0xFFDC2626),
                       label: 'Bazar',
+                    ),
+                    const _LegendDot(
+                      color: AppColors.purple,
+                      label: 'Xüsusi gün',
                     ),
                     const _LegendDot(
                       color: AppColors.red,

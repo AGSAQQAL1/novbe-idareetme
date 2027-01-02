@@ -256,6 +256,7 @@ class AppUser {
   final String username;
   final String email;
   final bool emailVerified;
+  final bool hideEmail;
   final String phone;
   final String specialty;
   final String facility;
@@ -284,6 +285,7 @@ class AppUser {
     required this.username,
     required this.email,
     required this.emailVerified,
+    this.hideEmail = false,
     required this.phone,
     required this.specialty,
     required this.facility,
@@ -323,6 +325,7 @@ class AppUser {
     String? username,
     String? email,
     bool? emailVerified,
+    bool? hideEmail,
     String? phone,
     String? specialty,
     String? facility,
@@ -352,6 +355,7 @@ class AppUser {
       username: username ?? this.username,
       email: email ?? this.email,
       emailVerified: emailVerified ?? this.emailVerified,
+      hideEmail: hideEmail ?? this.hideEmail,
       phone: phone ?? this.phone,
       specialty: specialty ?? this.specialty,
       facility: facility ?? this.facility,
@@ -385,6 +389,7 @@ class AppUser {
         'username': username,
         'email': email,
         'emailVerified': emailVerified,
+        'hideEmail': hideEmail,
         'phone': phone,
         'specialty': specialty,
         'facility': facility,
@@ -436,6 +441,7 @@ class AppUser {
       username: j['username'] as String? ?? '',
       email: j['email'] as String? ?? '',
       emailVerified: j['emailVerified'] as bool? ?? false,
+      hideEmail: j['hideEmail'] as bool? ?? false,
       phone: j['phone'] as String? ?? '',
       specialty: j['specialty'] as String? ?? '',
       facility: j['facility'] as String? ?? '',
@@ -799,12 +805,18 @@ class AnnouncementComment {
   final String id;
   final String authorId;
   final String body;
+  final String? replyToId;
+  final String? replyToAuthorName;
+  final String? replyToPreview;
   final DateTime createdAt;
 
   const AnnouncementComment({
     required this.id,
     required this.authorId,
     required this.body,
+    this.replyToId,
+    this.replyToAuthorName,
+    this.replyToPreview,
     required this.createdAt,
   });
 
@@ -812,6 +824,9 @@ class AnnouncementComment {
         'id': id,
         'authorId': authorId,
         'body': body,
+        'replyToId': replyToId,
+        'replyToAuthorName': replyToAuthorName,
+        'replyToPreview': replyToPreview,
         'createdAt': createdAt.toIso8601String(),
       };
 
@@ -820,6 +835,9 @@ class AnnouncementComment {
         id: j['id'] as String,
         authorId: j['authorId'] as String,
         body: j['body'] as String,
+        replyToId: j['replyToId'] as String?,
+        replyToAuthorName: j['replyToAuthorName'] as String?,
+        replyToPreview: j['replyToPreview'] as String?,
         createdAt:
             DateTime.tryParse(j['createdAt'] as String? ?? '') ?? DateTime.now(),
       );
@@ -846,6 +864,7 @@ class Announcement {
   /// 'singleRoom', 'multiRoom', 'allRooms', or 'publicEveryone'
   final String audienceMode;
   final List<String> targetRoomIds;
+  final List<String> acknowledgedUserIds; // '+' read confirmation receipts
   final DateTime createdAt;
   final DateTime? updatedAt;
   final List<AnnouncementComment> comments;
@@ -870,6 +889,7 @@ class Announcement {
     this.expiresAt,
     this.audienceMode = 'singleRoom',
     this.targetRoomIds = const [],
+    this.acknowledgedUserIds = const [],
     required this.createdAt,
     this.updatedAt,
     this.comments = const [],
@@ -888,6 +908,7 @@ class Announcement {
     bool clearExpiresAt = false,
     String? audienceMode,
     List<String>? targetRoomIds,
+    List<String>? acknowledgedUserIds,
     DateTime? updatedAt,
     List<AnnouncementComment>? comments,
   }) =>
@@ -911,6 +932,7 @@ class Announcement {
         expiresAt: clearExpiresAt ? null : (expiresAt ?? this.expiresAt),
         audienceMode: audienceMode ?? this.audienceMode,
         targetRoomIds: targetRoomIds ?? this.targetRoomIds,
+        acknowledgedUserIds: acknowledgedUserIds ?? this.acknowledgedUserIds,
         createdAt: createdAt,
         updatedAt: updatedAt ?? this.updatedAt,
         comments: comments ?? this.comments,
@@ -936,6 +958,7 @@ class Announcement {
         'expiresAt': expiresAt?.toIso8601String(),
         'audienceMode': audienceMode,
         'targetRoomIds': targetRoomIds,
+        'acknowledgedUserIds': acknowledgedUserIds,
         'createdAt': createdAt.toIso8601String(),
         'updatedAt': updatedAt?.toIso8601String(),
         'comments': comments.map((e) => e.toJson()).toList(),
@@ -965,6 +988,8 @@ class Announcement {
             : null,
         audienceMode: j['audienceMode'] as String? ?? 'singleRoom',
         targetRoomIds: List<String>.from(j['targetRoomIds'] as List? ?? []),
+        acknowledgedUserIds:
+            List<String>.from(j['acknowledgedUserIds'] as List? ?? []),
         createdAt:
             DateTime.tryParse(j['createdAt'] as String? ?? '') ?? DateTime.now(),
         updatedAt: j['updatedAt'] != null
@@ -1458,7 +1483,7 @@ class RoomJoinRequest {
       );
 }
 
-/// Private 1-on-1 direct message between users with real-time delivery status.
+/// Private 1-on-1 direct message between users with real-time delivery status & quote reply support.
 class DirectMessage {
   final String id;
   final String fromUserId;
@@ -1467,6 +1492,9 @@ class DirectMessage {
   final bool isRead;
   final DateTime? deliveredAt;
   final DateTime? readAt;
+  final String? replyToId;
+  final String? replyToAuthorName;
+  final String? replyToPreview;
   final DateTime createdAt;
 
   const DirectMessage({
@@ -1477,6 +1505,9 @@ class DirectMessage {
     this.isRead = false,
     this.deliveredAt,
     this.readAt,
+    this.replyToId,
+    this.replyToAuthorName,
+    this.replyToPreview,
     required this.createdAt,
   });
 
@@ -1500,6 +1531,9 @@ class DirectMessage {
         isRead: isRead ?? this.isRead,
         deliveredAt: deliveredAt ?? this.deliveredAt,
         readAt: readAt ?? this.readAt,
+        replyToId: replyToId,
+        replyToAuthorName: replyToAuthorName,
+        replyToPreview: replyToPreview,
         createdAt: createdAt,
       );
 
@@ -1511,6 +1545,9 @@ class DirectMessage {
         'isRead': isRead,
         'deliveredAt': deliveredAt?.toIso8601String(),
         'readAt': readAt?.toIso8601String(),
+        'replyToId': replyToId,
+        'replyToAuthorName': replyToAuthorName,
+        'replyToPreview': replyToPreview,
         'createdAt': createdAt.toIso8601String(),
       };
 
@@ -1526,6 +1563,94 @@ class DirectMessage {
         readAt: j['readAt'] != null
             ? DateTime.tryParse(j['readAt'] as String)
             : null,
+        replyToId: j['replyToId'] as String?,
+        replyToAuthorName: j['replyToAuthorName'] as String?,
+        replyToPreview: j['replyToPreview'] as String?,
+        createdAt:
+            DateTime.tryParse(j['createdAt'] as String? ?? '') ?? DateTime.now(),
+      );
+}
+
+/// Admin-configurable Room Detail tab name and display order.
+class RoomTabConfig {
+  final String key; // 'announcements', 'schedule', 'info_shifts', 'members', 'special'
+  final String title;
+  final int order;
+
+  const RoomTabConfig({
+    required this.key,
+    required this.title,
+    required this.order,
+  });
+
+  static const List<RoomTabConfig> defaults = [
+    RoomTabConfig(key: 'announcements', title: 'Otaq Elanları', order: 0),
+    RoomTabConfig(key: 'schedule', title: 'Cədvəl', order: 1),
+    RoomTabConfig(key: 'info_shifts', title: 'Məlumat və Növbələr', order: 2),
+    RoomTabConfig(key: 'members', title: 'İştirakçılar', order: 3),
+    RoomTabConfig(key: 'special', title: 'Xüsusi bölmə', order: 4),
+  ];
+
+  RoomTabConfig copyWith({String? title, int? order}) => RoomTabConfig(
+        key: key,
+        title: title ?? this.title,
+        order: order ?? this.order,
+      );
+
+  Map<String, dynamic> toJson() => {
+        'key': key,
+        'title': title,
+        'order': order,
+      };
+
+  factory RoomTabConfig.fromJson(Map<String, dynamic> j) => RoomTabConfig(
+        key: j['key'] as String? ?? 'announcements',
+        title: j['title'] as String? ?? '',
+        order: (j['order'] as num?)?.toInt() ?? 0,
+      );
+}
+
+/// Secure immutable activity journal entry recording Admin edits, config changes, and verifications.
+class AuditLogEntry {
+  final String id;
+  final String actorId;
+  final String actorName;
+  final String action;
+  final String targetType;
+  final String targetId;
+  final String details;
+  final DateTime createdAt;
+
+  const AuditLogEntry({
+    required this.id,
+    required this.actorId,
+    required this.actorName,
+    required this.action,
+    required this.targetType,
+    required this.targetId,
+    required this.details,
+    required this.createdAt,
+  });
+
+  Map<String, dynamic> toJson() => {
+        'id': id,
+        'actorId': actorId,
+        'actorName': actorName,
+        'action': action,
+        'targetType': targetType,
+        'targetId': targetId,
+        'details': details,
+        'createdAt': createdAt.toIso8601String(),
+      };
+
+  factory AuditLogEntry.fromJson(Map<String, dynamic> j) => AuditLogEntry(
+        id: j['id'] as String? ?? '',
+        actorId: j['actorId'] as String? ?? '',
+        actorName: j['actorName'] as String? ?? 'Sistem',
+        action: j['action'] as String? ?? '',
+        targetType: j['targetType'] as String? ?? '',
+        targetId: j['targetId'] as String? ?? '',
+        details: j['details'] as String? ?? '',
         createdAt:
             DateTime.tryParse(j['createdAt'] as String? ?? '') ?? DateTime.now(),
       );

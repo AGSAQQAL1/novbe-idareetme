@@ -646,6 +646,8 @@ class _HubAnnouncementCard extends StatefulWidget {
 class _HubAnnouncementCardState extends State<_HubAnnouncementCard> {
   final _commentCtrl = TextEditingController();
   bool _showComments = false;
+  AnnouncementComment? _replyComment;
+  String? _replyAuthor;
 
   @override
   void dispose() {
@@ -834,10 +836,122 @@ class _HubAnnouncementCardState extends State<_HubAnnouncementCard> {
                 ),
             ],
           ),
+          if (!ann.isMonthlySchedule && !ann.isStaffSearch) ...[
+            const SizedBox(height: 6),
+            Row(
+              children: [
+                if (!isMine)
+                  OutlinedButton.icon(
+                    onPressed: () =>
+                        state.toggleAcknowledgeAnnouncement(ann.id),
+                    icon: Icon(
+                      ann.acknowledgedUserIds.contains(state.currentUserId)
+                          ? Icons.check_circle_rounded
+                          : Icons.add_rounded,
+                      size: 16,
+                      color:
+                          ann.acknowledgedUserIds.contains(state.currentUserId)
+                              ? AppColors.green
+                              : AppColors.primaryBlue,
+                    ),
+                    label: Text(
+                      ann.acknowledgedUserIds.contains(state.currentUserId)
+                          ? 'Oxudum (+)'
+                          : '+ Oxudum',
+                      style: TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w700,
+                        color: ann.acknowledgedUserIds
+                                .contains(state.currentUserId)
+                            ? AppColors.green
+                            : AppColors.primaryBlue,
+                      ),
+                    ),
+                    style: OutlinedButton.styleFrom(
+                      visualDensity: VisualDensity.compact,
+                      side: BorderSide(
+                        color: ann.acknowledgedUserIds
+                                .contains(state.currentUserId)
+                            ? AppColors.green
+                            : AppColors.primaryBlue,
+                      ),
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 10, vertical: 2),
+                    ),
+                  ),
+                const SizedBox(width: 8),
+                InkWell(
+                  borderRadius: BorderRadius.circular(10),
+                  onTap: ann.acknowledgedUserIds.isEmpty
+                      ? null
+                      : () => showModalBottomSheet(
+                            context: context,
+                            builder: (bCtx) => SafeArea(
+                              child: Padding(
+                                padding: const EdgeInsets.all(18),
+                                child: Column(
+                                  mainAxisSize: MainAxisSize.min,
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Text(
+                                      '+ Oxundu təsdiqi verənlər (${ann.acknowledgedUserIds.length})',
+                                      style: const TextStyle(
+                                          fontSize: 16,
+                                          fontWeight: FontWeight.w800),
+                                    ),
+                                    const SizedBox(height: 10),
+                                    Flexible(
+                                      child: ListView(
+                                        shrinkWrap: true,
+                                        children:
+                                            ann.acknowledgedUserIds.map((uid) {
+                                          final ru = state.userById(uid);
+                                          return ListTile(
+                                            leading: AvatarBadge(
+                                              initials: ru?.initials ?? 'İ',
+                                              size: 32,
+                                              avatar:
+                                                  state.avatarById(ru?.avatarId),
+                                            ),
+                                            title: Text(ru?.fullName ?? uid),
+                                            subtitle: Text(ru?.specialty ?? ''),
+                                            trailing: const Icon(
+                                              Icons.add_circle_rounded,
+                                              color: AppColors.green,
+                                              size: 18,
+                                            ),
+                                          );
+                                        }).toList(),
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ),
+                          ),
+                  child: Padding(
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
+                    child: Text(
+                      '+ ${ann.acknowledgedUserIds.length} nəfər oxudu',
+                      style: TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w600,
+                        color: ann.acknowledgedUserIds.isNotEmpty
+                            ? AppColors.green
+                            : context.mutedText,
+                      ),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ],
           if (_showComments) ...[
             const Divider(height: 16),
             ...ann.comments.map((c) {
               final cu = state.userById(c.authorId);
+              final cName = cu?.fullName ?? 'İstifadəçi';
               return Padding(
                 padding: const EdgeInsets.only(bottom: 6),
                 child: Row(
@@ -863,13 +977,57 @@ class _HubAnnouncementCardState extends State<_HubAnnouncementCard> {
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
-                            Text(
-                              cu?.fullName ?? 'İstifadəçi',
-                              style: const TextStyle(
-                                fontSize: 11.5,
-                                fontWeight: FontWeight.w700,
-                              ),
+                            Row(
+                              children: [
+                                Expanded(
+                                  child: Text(
+                                    cName,
+                                    style: const TextStyle(
+                                      fontSize: 11.5,
+                                      fontWeight: FontWeight.w700,
+                                    ),
+                                  ),
+                                ),
+                                InkWell(
+                                  onTap: () => setState(() {
+                                    _replyComment = c;
+                                    _replyAuthor = cName;
+                                  }),
+                                  child: const Text(
+                                    'Cavab ver',
+                                    style: TextStyle(
+                                      fontSize: 11,
+                                      fontWeight: FontWeight.w700,
+                                      color: AppColors.primaryBlue,
+                                    ),
+                                  ),
+                                ),
+                              ],
                             ),
+                            if (c.replyToPreview != null &&
+                                c.replyToPreview!.isNotEmpty)
+                              Container(
+                                margin:
+                                    const EdgeInsets.symmetric(vertical: 4),
+                                padding: const EdgeInsets.fromLTRB(7, 3, 7, 3),
+                                decoration: BoxDecoration(
+                                  color: context.tintBlueBg,
+                                  borderRadius: BorderRadius.circular(6),
+                                  border: const Border(
+                                    left: BorderSide(
+                                        color: AppColors.primaryBlue, width: 3),
+                                  ),
+                                ),
+                                child: Text(
+                                  '${c.replyToAuthorName ?? ''}: ${c.replyToPreview!}',
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(
+                                    fontSize: 11,
+                                    color: context.mutedText,
+                                  ),
+                                ),
+                              ),
                             Text(c.body, style: const TextStyle(fontSize: 12.5)),
                           ],
                         ),
@@ -879,6 +1037,38 @@ class _HubAnnouncementCardState extends State<_HubAnnouncementCard> {
                 ),
               );
             }),
+            if (_replyComment != null)
+              Container(
+                margin: const EdgeInsets.only(bottom: 6),
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                decoration: BoxDecoration(
+                  color: context.tintBlueBg,
+                  borderRadius: BorderRadius.circular(8),
+                  border: const Border(
+                    left: BorderSide(color: AppColors.primaryBlue, width: 3),
+                  ),
+                ),
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        'Cavab (${_replyAuthor ?? ''}): ${_replyComment!.body}',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(fontSize: 11.5),
+                      ),
+                    ),
+                    InkWell(
+                      onTap: () => setState(() {
+                        _replyComment = null;
+                        _replyAuthor = null;
+                      }),
+                      child: const Icon(Icons.close_rounded, size: 16),
+                    ),
+                  ],
+                ),
+              ),
             const SizedBox(height: 6),
             Row(
               children: [
@@ -896,8 +1086,18 @@ class _HubAnnouncementCardState extends State<_HubAnnouncementCard> {
                 IconButton.filled(
                   onPressed: () {
                     if (_commentCtrl.text.trim().isEmpty) return;
-                    state.addComment(ann.id, _commentCtrl.text);
+                    state.addComment(
+                      ann.id,
+                      _commentCtrl.text,
+                      replyToId: _replyComment?.id,
+                      replyToAuthorName: _replyAuthor,
+                      replyToPreview: _replyComment?.body,
+                    );
                     _commentCtrl.clear();
+                    setState(() {
+                      _replyComment = null;
+                      _replyAuthor = null;
+                    });
                   },
                   icon: const Icon(Icons.send_rounded, size: 18),
                 ),

@@ -120,7 +120,47 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
           if (state.unreadNotificationCount > 0)
             TextButton(
               onPressed: () => state.markAllNotificationsRead(),
-              child: const Text('Oxunmuş et', style: TextStyle(fontSize: 12)),
+              child: const Text(
+                'Hamısını oxunmuş et',
+                style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700),
+              ),
+            ),
+          if (items.isNotEmpty)
+            IconButton(
+              tooltip: 'Hamısını sil',
+              icon: const Icon(
+                Icons.delete_sweep_outlined,
+                color: AppColors.red,
+                size: 22,
+              ),
+              onPressed: () async {
+                final ok = await showDialog<bool>(
+                  context: context,
+                  builder: (ctx) => AlertDialog(
+                    title: const Text('Bütün bildirişləri sil'),
+                    content: const Text(
+                      'Siyahıdakı bütün bildirişlər birdəfəlik silinəcək. Davam edilsin?',
+                    ),
+                    actions: [
+                      TextButton(
+                        onPressed: () => Navigator.pop(ctx, false),
+                        child: const Text('Ləğv et'),
+                      ),
+                      ElevatedButton(
+                        onPressed: () => Navigator.pop(ctx, true),
+                        style: ElevatedButton.styleFrom(
+                          backgroundColor: AppColors.red,
+                          minimumSize: const Size(100, 42),
+                        ),
+                        child: const Text('Hamısını sil'),
+                      ),
+                    ],
+                  ),
+                );
+                if (ok == true) {
+                  state.deleteAllNotifications();
+                }
+              },
             ),
           IconButton(
             icon: Container(
@@ -802,82 +842,123 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
             : null;
     final myRemResp = reminderRec?.responses[state.currentUserId];
 
+    final isUnread = !n.isRead;
+    final accentColor = isConflict
+        ? AppColors.red
+        : (isShiftRem || isReplaceOffer)
+            ? AppColors.amberCard
+            : (isSchedChange || isOwnerRemAlert)
+                ? AppColors.teal
+                : AppColors.primaryBlue;
+
     return InkWell(
       borderRadius: BorderRadius.circular(18),
       onTap: () => _openNotificationTarget(state, n),
-      child: Container(
-        padding: const EdgeInsets.all(14),
-        decoration: BoxDecoration(
-          color: isConflict
-              ? AppColors.redSoft.withValues(alpha: context.isDark ? 0.2 : 1)
-              : (isShiftRem || isReplaceOffer)
-                  ? AppColors.amberSoft
-                      .withValues(alpha: context.isDark ? 0.18 : 0.7)
-                  : (isSchedChange || isOwnerRemAlert)
-                      ? AppColors.tealSurface
-                          .withValues(alpha: context.isDark ? 0.2 : 1)
-                      : context.cardBg,
-          borderRadius: BorderRadius.circular(18),
-          border: Border.all(
-            color: isConflict
-                ? AppColors.red.withValues(alpha: 0.5)
-                : (isShiftRem || isReplaceOffer)
-                    ? AppColors.amber.withValues(alpha: 0.55)
-                    : (isSchedChange || isOwnerRemAlert)
-                        ? AppColors.teal.withValues(alpha: 0.45)
-                        : context.softBorder,
+      child: Opacity(
+        opacity: isUnread ? 1.0 : 0.78,
+        child: Container(
+          padding: const EdgeInsets.all(14),
+          decoration: BoxDecoration(
+            color: !isUnread
+                ? (context.isDark
+                    ? const Color(0xFF141C2B)
+                    : const Color(0xFFF4F6FA))
+                : isConflict
+                    ? AppColors.redSoft
+                        .withValues(alpha: context.isDark ? 0.25 : 1)
+                    : (isShiftRem || isReplaceOffer)
+                        ? AppColors.amberSoft
+                            .withValues(alpha: context.isDark ? 0.22 : 0.85)
+                        : (isSchedChange || isOwnerRemAlert)
+                            ? AppColors.tealSurface
+                                .withValues(alpha: context.isDark ? 0.24 : 1)
+                            : context.tintBlueBg,
+            borderRadius: BorderRadius.circular(18),
+            border: Border(
+              top: BorderSide(
+                color: isUnread
+                    ? accentColor.withValues(alpha: 0.45)
+                    : context.softBorder,
+              ),
+              right: BorderSide(
+                color: isUnread
+                    ? accentColor.withValues(alpha: 0.45)
+                    : context.softBorder,
+              ),
+              bottom: BorderSide(
+                color: isUnread
+                    ? accentColor.withValues(alpha: 0.45)
+                    : context.softBorder,
+              ),
+              left: BorderSide(
+                color: isUnread ? accentColor : context.softBorder,
+                width: isUnread ? 4.5 : 1.0,
+              ),
+            ),
           ),
-        ),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
-              children: [
-                Icon(
-                  isConflict
-                      ? Icons.error_outline_rounded
-                      : isInvite
-                          ? Icons.mail_outline_rounded
-                          : isJoinReq
-                              ? Icons.person_add_outlined
-                              : isDM
-                                  ? Icons.chat_bubble_outline_rounded
-                                  : isShiftRem
-                                      ? Icons.alarm_rounded
-                                      : isReplaceOffer
-                                          ? Icons.swap_horiz_rounded
-                                          : isOwnerRemAlert
-                                              ? Icons.track_changes_rounded
-                                              : isSchedChange
-                                                  ? Icons.event_repeat_rounded
-                                                  : Icons.info_outline_rounded,
-                  color: isConflict
-                      ? AppColors.red
-                      : (isShiftRem || isReplaceOffer)
-                          ? AppColors.amberCard
-                          : (isSchedChange || isOwnerRemAlert)
-                              ? AppColors.teal
-                              : AppColors.primaryBlue,
-                  size: 20,
-                ),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: Text(
-                    n.title,
-                    style: TextStyle(
-                      fontWeight: FontWeight.w700,
-                      fontSize: 14.5,
-                      color: isConflict ? AppColors.red : context.primaryText,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  if (isUnread)
+                    Container(
+                      width: 8,
+                      height: 8,
+                      margin: const EdgeInsets.only(right: 6),
+                      decoration: BoxDecoration(
+                        color: accentColor,
+                        shape: BoxShape.circle,
+                      ),
+                    ),
+                  Icon(
+                    isConflict
+                        ? Icons.error_outline_rounded
+                        : isInvite
+                            ? Icons.mail_outline_rounded
+                            : isJoinReq
+                                ? Icons.person_add_outlined
+                                : isDM
+                                    ? Icons.chat_bubble_outline_rounded
+                                    : isShiftRem
+                                        ? Icons.alarm_rounded
+                                        : isReplaceOffer
+                                            ? Icons.swap_horiz_rounded
+                                            : isOwnerRemAlert
+                                                ? Icons.track_changes_rounded
+                                                : isSchedChange
+                                                    ? Icons.event_repeat_rounded
+                                                    : Icons
+                                                        .info_outline_rounded,
+                    color: isUnread ? accentColor : context.mutedText,
+                    size: 20,
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      n.title,
+                      style: TextStyle(
+                        fontWeight:
+                            isUnread ? FontWeight.w800 : FontWeight.w500,
+                        fontSize: 14.5,
+                        color: isUnread
+                            ? (isConflict ? AppColors.red : context.primaryText)
+                            : context.mutedText,
+                      ),
                     ),
                   ),
-                ),
-                Text(
-                  AzDates.relativeTime(n.createdAt),
-                  style: TextStyle(fontSize: 11, color: context.mutedText),
-                ),
-                const SizedBox(width: 4),
-                IconButton(
-                  tooltip: 'Sil',
+                  Text(
+                    AzDates.relativeTime(n.createdAt),
+                    style: TextStyle(
+                      fontSize: 11,
+                      fontWeight:
+                          isUnread ? FontWeight.w700 : FontWeight.w400,
+                      color: isUnread ? accentColor : context.mutedText,
+                    ),
+                  ),
+                  const SizedBox(width: 4),
+                  IconButton(
+                    tooltip: 'Sil',
                   visualDensity: VisualDensity.compact,
                   padding: EdgeInsets.zero,
                   constraints: const BoxConstraints(),
@@ -1156,6 +1237,7 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
               ),
             ],
           ],
+        ),
         ),
       ),
     );

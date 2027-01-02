@@ -301,6 +301,38 @@ class UserProfileScreen extends StatelessWidget {
               ),
             ),
           ],
+          if (state.displayEmailFor(user).isNotEmpty) ...[
+            const SizedBox(height: 6),
+            Center(
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Icon(
+                    user.emailVerified
+                        ? Icons.verified_rounded
+                        : Icons.mail_outline_rounded,
+                    size: 15,
+                    color: user.emailVerified
+                        ? AppColors.green
+                        : context.mutedText,
+                  ),
+                  const SizedBox(width: 5),
+                  Text(
+                    state.displayEmailFor(user),
+                    style: TextStyle(color: context.mutedText, fontSize: 13),
+                  ),
+                  if (user.hideEmail && state.hasAnyAdminAccess) ...[
+                    const SizedBox(width: 6),
+                    const StatusPill(
+                      text: 'Gizli (Admin)',
+                      bgColor: AppColors.purpleSoft,
+                      textColor: AppColors.purple,
+                    ),
+                  ],
+                ],
+              ),
+            ),
+          ],
           const SizedBox(height: 18),
 
           Row(

@@ -35,7 +35,11 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
 
   String _languageCode = 'az';
   String get languageCode => _languageCode;
-  String tr(String key) => AppStrings.tr(_languageCode, key);
+  String tr(String key) {
+    final ov = _uiTextOverrides[key];
+    if (ov != null && ov.trim().isNotEmpty) return ov;
+    return AppStrings.tr(_languageCode, key);
+  }
 
   bool _rememberMe = true;
   bool get rememberMe => _rememberMe;
@@ -65,6 +69,23 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
   List<String> _departments = [];
   List<String> _roles = ['Həkim', 'Tibb bacısı', 'Porter', 'Sanitar', 'Digər'];
   List<MedicalAvatar> _avatarLibrary = [];
+  List<RoomTabConfig> _roomTabsConfig =
+      List<RoomTabConfig>.from(RoomTabConfig.defaults);
+  Map<String, String> _uiTextOverrides = {};
+  List<AuditLogEntry> _auditLogs = [];
+  bool _isOffline = false;
+  List<Map<String, dynamic>> _pendingSyncOps = [];
+
+  List<RoomTabConfig> get roomTabsConfig {
+    final copy = List<RoomTabConfig>.from(_roomTabsConfig)
+      ..sort((a, b) => a.order.compareTo(b.order));
+    return copy;
+  }
+
+  Map<String, String> get uiTextOverrides => Map.unmodifiable(_uiTextOverrides);
+  List<AuditLogEntry> get auditLogs => List.unmodifiable(_auditLogs);
+  bool get isOffline => _isOffline;
+  int get pendingSyncCount => _pendingSyncOps.length;
 
   final Set<String> _knownNotifIds = {};
   final Set<String> _knownMsgIds = {};
@@ -222,6 +243,7 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
     _isSyncing = true;
     notifyListeners();
 
+    await _flushPendingSyncQueue();
     final res = await _api.get('/api/bootstrap');
     _isSyncing = false;
 
@@ -231,10 +253,36 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
     }
 
     if (res.ok) {
+      _isOffline = false;
       _applyServerSnapshot(res.body, fromServer: true);
       await _persist();
+    } else {
+      _isOffline = true;
     }
     notifyListeners();
+  }
+
+  Future<void> _flushPendingSyncQueue() async {
+    if (_pendingSyncOps.isEmpty ||
+        _sessionToken == null ||
+        _sessionToken!.isEmpty) {
+      return;
+    }
+    final remaining = <Map<String, dynamic>>[];
+    for (final op in List<Map<String, dynamic>>.from(_pendingSyncOps)) {
+      final action = op['action'] as String? ?? '';
+      final payload = (op['payload'] as Map?)?.cast<String, dynamic>() ?? {};
+      final res = await _api.syncAction(action, payload);
+      if (!res.ok) {
+        remaining.add(op);
+        break; // Stop flushing if still offline
+      }
+    }
+    _pendingSyncOps = remaining;
+    if (remaining.isEmpty) {
+      _isOffline = false;
+    }
+    await _persist();
   }
 
   void _applyServerSnapshot(
@@ -250,6 +298,31 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
           .where((e) => e.trim().isNotEmpty)
           .toList();
       if (parsedRoles.isNotEmpty) _roles = parsedRoles;
+    }
+    if (d['roomTabsConfig'] is List) {
+      final parsedTabs = (d['roomTabsConfig'] as List)
+          .whereType<Map>()
+          .map((e) => RoomTabConfig.fromJson(Map<String, dynamic>.from(e)))
+          .toList();
+      if (parsedTabs.isNotEmpty) {
+        _roomTabsConfig = parsedTabs;
+      }
+    }
+    if (d['uiTextOverrides'] is Map) {
+      _uiTextOverrides = (d['uiTextOverrides'] as Map)
+          .map((k, v) => MapEntry(k.toString(), v.toString()));
+    }
+    if (d['auditLogs'] is List) {
+      _auditLogs = (d['auditLogs'] as List)
+          .whereType<Map>()
+          .map((e) => AuditLogEntry.fromJson(Map<String, dynamic>.from(e)))
+          .toList();
+    }
+    if (!fromServer && d['pendingSyncOps'] is List) {
+      _pendingSyncOps = (d['pendingSyncOps'] as List)
+          .whereType<Map>()
+          .map((e) => Map<String, dynamic>.from(e))
+          .toList();
     }
     if (d['avatarLibrary'] is List) {
       _avatarLibrary = (d['avatarLibrary'] as List)
@@ -392,6 +465,9 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
         'shiftReminders': _shiftReminders.map((e) => e.toJson()).toList(),
         'departments': _departments,
         'roles': _roles,
+        'roomTabsConfig': _roomTabsConfig.map((e) => e.toJson()).toList(),
+        'uiTextOverrides': _uiTextOverrides,
+        'pendingSyncOps': _pendingSyncOps,
         'avatarLibrary': _avatarLibrary.map((e) => e.toJson()).toList(),
       };
       await prefs.setString(_storageKey, jsonEncode(data));
@@ -405,7 +481,18 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
 
   void _syncRemote(String action, Map<String, dynamic> payload) {
     if (_sessionToken == null || _sessionToken!.isEmpty) return;
-    _api.syncAction(action, payload);
+    _api.syncAction(action, payload).then((res) {
+      if (!res.ok) {
+        _isOffline = true;
+        _pendingSyncOps.add({'action': action, 'payload': payload});
+        _persist();
+        notifyListeners();
+      } else if (_isOffline) {
+        _isOffline = false;
+        _flushPendingSyncQueue();
+        notifyListeners();
+      }
+    });
   }
 
   // ---------------- HELPERS ----------------
@@ -778,12 +865,21 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
     }
   }
 
-  Future<String?> sendDirectMessageAsync(String toUserId, String body) async {
+  Future<String?> sendDirectMessageAsync(
+    String toUserId,
+    String body, {
+    String? replyToId,
+    String? replyToAuthorName,
+    String? replyToPreview,
+  }) async {
     final err = canMessageUser(toUserId);
     if (err != null) return err;
     final res = await _api.post('/api/messages', {
       'toUserId': toUserId,
       'body': body.trim(),
+      if (replyToId != null) 'replyToId': replyToId,
+      if (replyToAuthorName != null) 'replyToAuthorName': replyToAuthorName,
+      if (replyToPreview != null) 'replyToPreview': replyToPreview,
     });
     if (!res.ok) return res.error ?? 'Mesaj göndərilmədi.';
     final msgJson = res.body['message'] as Map<String, dynamic>?;
@@ -1480,7 +1576,13 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
     _commit();
   }
 
-  void addComment(String announcementId, String body) {
+  void addComment(
+    String announcementId,
+    String body, {
+    String? replyToId,
+    String? replyToAuthorName,
+    String? replyToPreview,
+  }) {
     final u = currentUser;
     if (u == null || body.trim().isEmpty) return;
     final idx = _announcements.indexWhere((a) => a.id == announcementId);
@@ -1492,6 +1594,9 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
           id: 'c_${_uuid.v4().substring(0, 8)}',
           authorId: u.id,
           body: body.trim(),
+          replyToId: replyToId,
+          replyToAuthorName: replyToAuthorName,
+          replyToPreview: replyToPreview,
           createdAt: DateTime.now(),
         ),
       ],
@@ -1501,6 +1606,31 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
       'collection': 'announcements',
       'id': ann.id,
       'data': ann.toJson(),
+    });
+    _commit();
+  }
+
+  /// Toggles '+' read confirmation receipt for a text announcement.
+  /// Authors do not need to acknowledge their own post.
+  void toggleAcknowledgeAnnouncement(String announcementId) {
+    final u = currentUser;
+    if (u == null) return;
+    final idx = _announcements.indexWhere((a) => a.id == announcementId);
+    if (idx < 0) return;
+    final current = _announcements[idx];
+    if (current.authorId == u.id) return;
+    final acks = List<String>.from(current.acknowledgedUserIds);
+    if (acks.contains(u.id)) {
+      acks.remove(u.id);
+    } else {
+      acks.add(u.id);
+    }
+    final updated = current.copyWith(acknowledgedUserIds: acks);
+    _announcements[idx] = updated;
+    _syncRemote('set_doc', {
+      'collection': 'announcements',
+      'id': updated.id,
+      'data': updated.toJson(),
     });
     _commit();
   }
@@ -2732,5 +2862,211 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
       'roomId': roomId,
       'shiftHoursConfig': cfg.toJson(),
     });
+  }
+
+  // ---------------- v8 FEATURES ----------------
+
+  /// Returns user's email respecting email privacy (`hideEmail`).
+  /// Admins / Sub-Admins and the user themselves ALWAYS see the email.
+  String displayEmailFor(AppUser u) {
+    if (u.id == _currentUserId || hasAnyAdminAccess || !u.hideEmail) {
+      return u.email;
+    }
+    return '';
+  }
+
+  void setHideEmail(bool hide) {
+    final u = currentUser;
+    if (u == null) return;
+    final idx = _users.indexWhere((x) => x.id == u.id);
+    if (idx < 0) return;
+    _users[idx] = u.copyWith(hideEmail: hide);
+    _commit();
+    _api.patch('/api/me', {'hideEmail': hide});
+  }
+
+  /// Sends a real 6-digit OTP to the given Gmail via server nodemailer SMTP.
+  /// Returns a map: `{ 'ok': bool, 'sent': bool, 'smtpMissing': bool, 'error': String? }`.
+  Future<Map<String, dynamic>> sendEmailOtpAsync(String email) async {
+    final clean = email.trim().toLowerCase();
+    if (!clean.contains('@') || !clean.contains('.')) {
+      return {'ok': false, 'error': 'Düzgün Gmail ünvanı daxil edin.'};
+    }
+    final res = await _api.post('/api/me/email-otp/send', {'email': clean});
+    if (!res.ok) {
+      return {'ok': false, 'error': res.error ?? 'Kod göndərilmədi.'};
+    }
+    _pendingGmailEmail = clean;
+    notifyListeners();
+    return {
+      'ok': true,
+      'sent': res.body['sent'] == true,
+      'smtpMissing': res.body['smtpMissing'] == true,
+      'message': res.body['message'],
+    };
+  }
+
+  Future<String?> verifyEmailOtpAsync(String email, String code) async {
+    final clean = email.trim().toLowerCase();
+    final res = await _api.post('/api/me/email-otp/verify', {
+      'email': clean,
+      'code': code.trim(),
+    });
+    if (!res.ok) return res.error ?? 'Təsdiq kodu yanlışdır.';
+    final u = currentUser;
+    if (u != null) {
+      final idx = _users.indexWhere((x) => x.id == u.id);
+      if (idx >= 0) {
+        _users[idx] = u.copyWith(email: clean, emailVerified: true);
+      }
+    }
+    _pendingGmailEmail = null;
+    _pendingGmailCode = null;
+    _commit();
+    return null;
+  }
+
+  /// Deletes ALL notifications for the current user locally and on server.
+  void deleteAllNotifications() {
+    final uid = _currentUserId;
+    if (uid == null) return;
+    _notifications.removeWhere((n) => n.recipientId == uid);
+    _commit();
+    _api.delete('/api/notifications');
+  }
+
+  /// Allows a room owner / supervisor to enroll or unenroll themselves as a shift participant ("Özüm də növbəyə çıxacağam").
+  void toggleOwnerParticipatingInRoom(String roomId) {
+    final idx = _rooms.indexWhere((r) => r.id == roomId);
+    final uid = _currentUserId;
+    if (idx < 0 || uid == null) return;
+    final room = _rooms[idx];
+    if (room.ownerId != uid && !isCurrentAdmin) return;
+    final members = List<String>.from(room.memberIds);
+    final targetId = room.ownerId;
+    if (members.contains(targetId)) {
+      members.remove(targetId);
+    } else {
+      members.add(targetId);
+    }
+    _rooms[idx] = room.copyWith(memberIds: members);
+    _commit();
+    _syncRemote('update_room', {'roomId': roomId, 'memberIds': members});
+  }
+
+  /// Returns userId of another participant who has ALREADY selected AND confirmed this day.
+  /// Used by the new "Cədvəl" tab to lock claimed slots in RED.
+  String? confirmedClaimerForDay(
+    String roomId,
+    int year,
+    int month,
+    int day, {
+    String? excludeUserId,
+  }) {
+    for (final a in _availabilities) {
+      if (a.roomId != roomId || a.year != year || a.month != month) continue;
+      if (!a.isConfirmed) continue;
+      if (excludeUserId != null && a.userId == excludeUserId) continue;
+      if (a.dayStatuses[day] == true) return a.userId;
+    }
+    return null;
+  }
+
+  /// 2-tap mechanism for the new "Cədvəl" tab:
+  /// 1st tap: activates "Bu gün növbəyə çıxa bilirəm" (true)
+  /// 2nd tap: clears selection (empty)
+  /// Returns an error string if another member already confirmed this day.
+  String? toggleAvailableDay({
+    required String roomId,
+    required String userId,
+    required int year,
+    required int month,
+    required int day,
+  }) {
+    final cfg = scheduleConfigFor(roomId, year, month);
+    if (cfg.isPublished) return 'Cədvəl artıq dərc edilib.';
+    final claimer = confirmedClaimerForDay(
+      roomId,
+      year,
+      month,
+      day,
+      excludeUserId: userId,
+    );
+    if (claimer != null) {
+      final name = userById(claimer)?.fullName ?? 'Başqa iştirakçı';
+      return 'Bu gün artıq $name tərəfindən seçilib və təsdiqlənib.';
+    }
+    final idx = _availabilities.indexWhere((a) =>
+        a.roomId == roomId &&
+        a.userId == userId &&
+        a.year == year &&
+        a.month == month);
+    MemberAvailability updated;
+    if (idx >= 0) {
+      if (_availabilities[idx].isConfirmed) {
+        return 'Seçiminiz təsdiqlənib. Dəyişmək üçün əvvəlcə təsdiqi geri götürün.';
+      }
+      final map = Map<int, bool>.from(_availabilities[idx].dayStatuses);
+      if (map[day] == true) {
+        map.remove(day); // 2nd tap: clear
+      } else {
+        map[day] = true; // 1st tap: I can work today
+      }
+      updated = _availabilities[idx].copyWith(dayStatuses: map);
+      _availabilities[idx] = updated;
+    } else {
+      updated = MemberAvailability(
+        roomId: roomId,
+        userId: userId,
+        year: year,
+        month: month,
+        dayStatuses: {day: true},
+        maxShifts: 31,
+      );
+      _availabilities.add(updated);
+    }
+    _commit();
+    _syncRemote('set_doc', {
+      'collection': 'availabilities',
+      'id': updated.key,
+      'data': updated.toJson(),
+    });
+    return null;
+  }
+
+  /// Head Admin: rename and/or reorder room tabs globally.
+  void adminUpdateRoomTabs(List<RoomTabConfig> tabs) {
+    if (!isCurrentAdmin) return;
+    final normalized = <RoomTabConfig>[];
+    for (var i = 0; i < tabs.length; i++) {
+      normalized.add(tabs[i].copyWith(order: i));
+    }
+    _roomTabsConfig = normalized;
+    _commit();
+    _syncRemote('admin_update_meta', {
+      'roomTabsConfig': normalized.map((e) => e.toJson()).toList(),
+    });
+  }
+
+  /// Head Admin: override any app text/label dynamically.
+  void adminSetUiTextOverride(String key, String value) {
+    if (!isCurrentAdmin) return;
+    final cleanKey = key.trim();
+    final cleanVal = value.trim();
+    if (cleanKey.isEmpty) return;
+    if (cleanVal.isEmpty) {
+      _uiTextOverrides.remove(cleanKey);
+    } else {
+      _uiTextOverrides[cleanKey] = cleanVal;
+    }
+    _commit();
+    _syncRemote('admin_update_meta', {'uiTextOverrides': _uiTextOverrides});
+  }
+
+  void adminResetUiTextOverride(String key) {
+    if (!isCurrentAdmin) return;
+    _uiTextOverrides.remove(key);
+    _commit();
+    _syncRemote('admin_update_meta', {'uiTextOverrides': _uiTextOverrides});
   }
 }

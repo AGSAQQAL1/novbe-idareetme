@@ -2,6 +2,7 @@ const http = require('http');
 const crypto = require('crypto');
 const express = require('express');
 const cors = require('cors');
+const nodemailer = require('nodemailer');
 const { WebSocketServer } = require('ws');
 const { Firestore } = require('@google-cloud/firestore');
 const {
@@ -17,11 +18,54 @@ const PORT = Number(process.env.PORT || 8080);
 const DATABASE_ID = process.env.FIRESTORE_DATABASE_ID || 'novbe-db';
 const SECRET = process.env.JWT_SECRET || crypto.randomBytes(32).toString('hex');
 const DEFAULT_ROLES = ['Həkim', 'Tibb bacısı', 'Porter', 'Sanitar', 'Digər'];
+const DEFAULT_ROOM_TABS = [
+  { key: 'announcements', title: 'Otaq Elanları', order: 0 },
+  { key: 'schedule', title: 'Cədvəl', order: 1 },
+  { key: 'info_shifts', title: 'Məlumat və Növbələr', order: 2 },
+  { key: 'members', title: 'İştirakçılar', order: 3 },
+  { key: 'special', title: 'Xüsusi bölmə', order: 4 },
+];
 
 const db = new Firestore({ databaseId: DATABASE_ID });
 const app = express();
 app.use(cors());
 app.use(express.json({ limit: '4mb' }));
+
+async function logAudit(actor, action, targetType, targetId, details = '') {
+  try {
+    const id = `aud_${Date.now()}_${crypto.randomBytes(3).toString('hex')}`;
+    await db.collection('auditLogs').doc(id).set({
+      id,
+      actorId: actor?.id || 'system',
+      actorName: actor ? `${actor.firstName || ''} ${actor.lastName || ''}`.trim() || actor.username || 'İstifadəçi' : 'Sistem',
+      action,
+      targetType,
+      targetId: String(targetId || ''),
+      details: String(details || ''),
+      createdAt: new Date().toISOString(),
+    });
+  } catch (e) {
+    console.error('auditLog write failed', e?.message);
+  }
+}
+
+function getMailTransport() {
+  const user = process.env.SMTP_USER;
+  const pass = process.env.SMTP_PASS;
+  if (!user || !pass) return null;
+  if (process.env.SMTP_HOST) {
+    return nodemailer.createTransport({
+      host: process.env.SMTP_HOST,
+      port: Number(process.env.SMTP_PORT || 587),
+      secure: process.env.SMTP_SECURE === 'true',
+      auth: { user, pass },
+    });
+  }
+  return nodemailer.createTransport({
+    service: 'gmail',
+    auth: { user, pass },
+  });
+}
 
 // ---------- Signed Session Tokens (HMAC-SHA256) ----------
 function signToken(payload) {
@@ -213,17 +257,15 @@ app.post('/api/auth/register', async (req, res) => {
     const sp = String(specialty).trim();
     if (!fn || !ln) return res.status(400).json({ error: 'Ad və soyad daxil edin.' });
     if (!sp) return res.status(400).json({ error: 'Vəzifə (ixtisas) seçilməsi məcburidir.' });
+    if (!em || !em.includes('@') || !em.includes('.')) {
+      return res.status(400).json({ error: 'Qeydiyyat üçün düzgün Gmail ünvanı daxil edilməsi məcburidir.' });
+    }
     if (String(password).length < 4) return res.status(400).json({ error: 'Parol ən azı 4 simvol olmalıdır.' });
 
     const usersSnap = await db.collection('users').get();
     const allUsers = usersSnap.docs.map((d) => d.data());
-    if (em) {
-      if (!em.includes('@') || !em.includes('.')) {
-        return res.status(400).json({ error: 'Düzgün e-poçt ünvanı daxil edin.' });
-      }
-      if (allUsers.some((u) => (u.email || '').toLowerCase() === em)) {
-        return res.status(409).json({ error: 'Bu e-poçt ünvanı artıq qeydiyyatdan keçib.' });
-      }
+    if (allUsers.some((u) => (u.email || '').toLowerCase() === em)) {
+      return res.status(409).json({ error: 'Bu Gmail ünvanı artıq qeydiyyatdan keçib.' });
     }
 
     let baseUser = fn.toLowerCase()
@@ -246,6 +288,7 @@ app.post('/api/auth/register', async (req, res) => {
       username: uname,
       email: em,
       emailVerified: false,
+      hideEmail: false,
       phone: String(phone).trim(),
       specialty: String(specialty).trim(),
       facility: String(facility).trim(),
@@ -338,6 +381,7 @@ app.get('/api/bootstrap', requireAuth, async (req, res) => {
       directMessages,
       notifications,
       shiftReminders,
+      auditLogs,
     ] = await Promise.all([
       db.collection('meta').doc('platform').get(),
       fetchCollection('users'),
@@ -353,18 +397,30 @@ app.get('/api/bootstrap', requireAuth, async (req, res) => {
       fetchCollection('directMessages'),
       fetchCollection('notifications'),
       fetchCollection('shiftReminders'),
+      req.user.isAdmin ? fetchCollection('auditLogs') : Promise.resolve([]),
     ]);
 
     const meta = metaSnap.exists
       ? metaSnap.data()
       : { departments: DEFAULT_DEPARTMENTS, avatarLibrary: DEFAULT_AVATARS, platformRules: '' };
     const me = req.user;
+    const isAdminViewer = Boolean(me.isAdmin || me.isSubAdmin);
+    const maskedUsers = users.map((u) => {
+      const safe = sanitizeUser(u);
+      if (!isAdminViewer && safe.hideEmail && safe.id !== me.id) {
+        safe.email = '';
+      }
+      return safe;
+    });
     const myDMs = directMessages.filter(
       (m) => m.fromUserId === me.id || m.toUserId === me.id
     );
     const myNotifs = notifications.filter(
       (n) => n.recipientId === me.id && n.type !== 'directMessage'
     );
+    const sortedAudit = [...auditLogs]
+      .sort((a, b) => String(b.createdAt || '').localeCompare(String(a.createdAt || '')))
+      .slice(0, 200);
 
     res.json({
       serverTime: new Date().toISOString(),
@@ -372,7 +428,9 @@ app.get('/api/bootstrap', requireAuth, async (req, res) => {
       roles: meta.roles || DEFAULT_ROLES,
       avatarLibrary: meta.avatarLibrary || DEFAULT_AVATARS,
       platformRules: meta.platformRules || '',
-      users: users.map(sanitizeUser),
+      roomTabsConfig: meta.roomTabsConfig || DEFAULT_ROOM_TABS,
+      uiTextOverrides: meta.uiTextOverrides || {},
+      users: maskedUsers,
       rooms: rooms.map(sanitizeRoom),
       announcements,
       availabilities,
@@ -385,6 +443,7 @@ app.get('/api/bootstrap', requireAuth, async (req, res) => {
       directMessages: myDMs,
       notifications: myNotifs,
       shiftReminders,
+      auditLogs: req.user.isAdmin ? sortedAudit : [],
     });
   } catch (e) {
     console.error('bootstrap error', e);
@@ -412,7 +471,8 @@ app.patch('/api/me', requireAuth, async (req, res) => {
   const allowed = [
     'firstName', 'lastName', 'phone', 'specialty', 'facility', 'department',
     'avatarId', 'profileImageBase64', 'messagePrivacy', 'blockedUserIds',
-    'roomColorOverrides', 'personalShiftAlarms', 'personalAlarms', 'personalAlarmsEnabled',
+    'roomColorOverrides', 'personalShiftAlarms', 'personalAlarms',
+    'personalAlarmsEnabled', 'hideEmail',
   ];
   const patch = {};
   for (const k of allowed) {
@@ -425,6 +485,22 @@ app.patch('/api/me', requireAuth, async (req, res) => {
   broadcast({ type: 'sync', scope: 'users' });
   const updated = (await db.collection('users').doc(req.user.id).get()).data();
   res.json({ user: sanitizeUser(updated) });
+});
+
+app.delete('/api/notifications', requireAuth, async (req, res) => {
+  try {
+    const snap = await db.collection('notifications')
+      .where('recipientId', '==', req.user.id)
+      .get();
+    const batch = db.batch();
+    snap.docs.forEach((d) => batch.delete(d.ref));
+    await batch.commit();
+    broadcast({ type: 'sync', scope: 'notifications' });
+    res.json({ ok: true, deleted: snap.size });
+  } catch (e) {
+    console.error('delete all notifications error', e);
+    res.status(500).json({ error: 'Bildirişlər silinmədi.' });
+  }
 });
 
 app.delete('/api/notifications/:id', requireAuth, async (req, res) => {
@@ -494,21 +570,99 @@ app.post('/api/me/change-password', requireAuth, async (req, res) => {
   res.json({ ok: true });
 });
 
-app.post('/api/me/verify-email', requireAuth, async (req, res) => {
-  const email = String(req.body?.email || '').trim().toLowerCase();
-  if (!email.includes('@')) return res.status(400).json({ error: 'Düzgün Gmail ünvanı daxil edin.' });
-  // Head Admin privilege stays immutable after registration
-  await db.collection('users').doc(req.user.id).set({ email, emailVerified: true }, { merge: true });
-  broadcast({ type: 'sync', scope: 'users' });
-  res.json({ ok: true });
+// Real hashed 6-digit Gmail OTP Verification (10-min expiry, 5-attempt cap)
+app.post('/api/me/email-otp/send', requireAuth, async (req, res) => {
+  try {
+    const email = String(req.body?.email || req.user.email || '').trim().toLowerCase();
+    if (!email || !email.includes('@') || !email.includes('.')) {
+      return res.status(400).json({ error: 'Düzgün Gmail ünvanı daxil edin.' });
+    }
+    const otp = String(crypto.randomInt(100000, 999999));
+    const otpHash = crypto.createHash('sha256').update(`${req.user.id}:${email}:${otp}`).digest('hex');
+    const expiresAt = Date.now() + 10 * 60 * 1000;
+    await db.collection('emailOtps').doc(req.user.id).set({
+      userId: req.user.id,
+      email,
+      otpHash,
+      attempts: 0,
+      expiresAt,
+      createdAt: new Date().toISOString(),
+    });
+
+    const transporter = getMailTransport();
+    if (transporter) {
+      await transporter.sendMail({
+        from: process.env.SMTP_FROM || process.env.SMTP_USER,
+        to: email,
+        subject: 'Növbə İdarəetmə — Gmail Təsdiq Kodu',
+        text: `Salam! Gmail ünvanınızı doğrulamaq üçün təsdiq kodunuz: ${otp}\nBu kod 10 dəqiqə ərzində etibarlıdır.`,
+        html: `<div style="font-family:Arial,sans-serif;padding:20px;max-width:440px;margin:auto;border:1px solid #e5e7eb;border-radius:12px;">
+          <h2 style="color:#0284c7;margin-top:0;">Növbə İdarəetmə</h2>
+          <p>Gmail ünvanınızı doğrulamaq üçün aşağıdakı 6 rəqəmli kodu tətbiqə daxil edin:</p>
+          <div style="font-size:30px;font-weight:800;letter-spacing:6px;text-align:center;padding:14px;background:#f0f9ff;border-radius:10px;color:#0369a1;">${otp}</div>
+          <p style="font-size:12px;color:#6b7280;margin-top:16px;">Bu kod 10 dəqiqə ərzində etibarlıdır.</p>
+        </div>`,
+      });
+      return res.json({ ok: true, sent: true, email });
+    }
+    return res.json({
+      ok: true,
+      sent: false,
+      smtpMissing: true,
+      email,
+      message: 'Real e-poçt göndərişi üçün serverdə SMTP_USER və SMTP_PASS ayarlanmalıdır.',
+    });
+  } catch (e) {
+    console.error('email-otp send error', e);
+    res.status(500).json({ error: 'Təsdiq kodu göndərilmədi.' });
+  }
 });
 
-// ---------- Direct Messaging (Server-enforced 3-tier privacy, blocks & WhatsApp status ticks) ----------
+app.post('/api/me/email-otp/verify', requireAuth, async (req, res) => {
+  try {
+    const code = String(req.body?.code || '').trim();
+    const email = String(req.body?.email || '').trim().toLowerCase();
+    const ref = db.collection('emailOtps').doc(req.user.id);
+    const snap = await ref.get();
+    if (!snap.exists) {
+      return res.status(400).json({ error: 'Aktiv təsdiq kodu tapılmadı. Yenidən kod istəyin.' });
+    }
+    const rec = snap.data();
+    if (Date.now() > Number(rec.expiresAt || 0)) {
+      await ref.delete();
+      return res.status(400).json({ error: 'Kodun vaxtı bitib. Yenidən kod istəyin.' });
+    }
+    if ((rec.attempts || 0) >= 5) {
+      await ref.delete();
+      return res.status(429).json({ error: 'Çox sayda səhv cəhd edildi. Yenidən kod istəyin.' });
+    }
+    const checkEmail = email || rec.email;
+    const expectedHash = crypto.createHash('sha256').update(`${req.user.id}:${checkEmail}:${code}`).digest('hex');
+    if (expectedHash !== rec.otpHash) {
+      await ref.update({ attempts: (rec.attempts || 0) + 1 });
+      return res.status(400).json({ error: 'Təsdiq kodu yanlışdır.' });
+    }
+    await ref.delete();
+    await db.collection('users').doc(req.user.id).set({ email: checkEmail, emailVerified: true }, { merge: true });
+    await logAudit(req.user, 'verify_email', 'user', req.user.id, `Gmail doğrulandı: ${checkEmail}`);
+    broadcast({ type: 'sync', scope: 'users' });
+    res.json({ ok: true, email: checkEmail });
+  } catch (e) {
+    console.error('email-otp verify error', e);
+    res.status(500).json({ error: 'Doğrulama alınmadı.' });
+  }
+});
+
+app.post('/api/me/verify-email', requireAuth, async (req, res) => {
+  return res.status(400).json({ error: 'Zəhmət olmasa 6 rəqəmli OTP doğrulama axınından istifadə edin.' });
+});
+
+// ---------- Direct Messaging (Server-enforced 3-tier privacy, blocks, quotes & WhatsApp status ticks) ----------
 // NOTE: Direct messages do NOT push into the bell notification panel;
 // they aggregate directly on the Home screen message icon badge.
 app.post('/api/messages', requireAuth, async (req, res) => {
   try {
-    const { toUserId, body } = req.body || {};
+    const { toUserId, body, replyToId, replyToAuthorName, replyToPreview } = req.body || {};
     const text = String(body || '').trim();
     if (!text) return res.status(400).json({ error: 'Mesaj boş ola bilməz.' });
     const me = req.user;
@@ -548,6 +702,9 @@ app.post('/api/messages', requireAuth, async (req, res) => {
       isRead: false,
       deliveredAt: isTargetConnected ? nowIso : null,
       readAt: null,
+      replyToId: replyToId ? String(replyToId) : null,
+      replyToAuthorName: replyToAuthorName ? String(replyToAuthorName) : null,
+      replyToPreview: replyToPreview ? String(replyToPreview).slice(0, 120) : null,
       createdAt: nowIso,
     };
     await db.collection('directMessages').doc(msg.id).set(msg);
@@ -840,11 +997,35 @@ app.post('/api/sync/batch', requireAuth, async (req, res) => {
           return res.status(403).json({ error: 'İcazəniz yoxdur.' });
         }
         const patch = {};
-        if (me.isAdmin && payload.platformRules !== undefined) patch.platformRules = payload.platformRules;
-        if (me.isAdmin && Array.isArray(payload.roles)) patch.roles = payload.roles;
-        if ((me.isAdmin || hasSubPerm(me, 'manageDepartments')) && payload.departments) patch.departments = payload.departments;
-        if ((me.isAdmin || hasSubPerm(me, 'manageAvatars')) && payload.avatarLibrary) patch.avatarLibrary = payload.avatarLibrary;
+        const changed = [];
+        if (me.isAdmin && payload.platformRules !== undefined) {
+          patch.platformRules = payload.platformRules;
+          changed.push('qaydalar');
+        }
+        if (me.isAdmin && Array.isArray(payload.roles)) {
+          patch.roles = payload.roles;
+          changed.push('vəzifələr');
+        }
+        if (me.isAdmin && Array.isArray(payload.roomTabsConfig)) {
+          patch.roomTabsConfig = payload.roomTabsConfig;
+          changed.push('otaq tabları');
+        }
+        if (me.isAdmin && payload.uiTextOverrides && typeof payload.uiTextOverrides === 'object') {
+          patch.uiTextOverrides = payload.uiTextOverrides;
+          changed.push('mətn və etiketlər');
+        }
+        if ((me.isAdmin || hasSubPerm(me, 'manageDepartments')) && payload.departments) {
+          patch.departments = payload.departments;
+          changed.push('şöbələr');
+        }
+        if ((me.isAdmin || hasSubPerm(me, 'manageAvatars')) && payload.avatarLibrary) {
+          patch.avatarLibrary = payload.avatarLibrary;
+          changed.push('avatar kitabxanası');
+        }
         await db.collection('meta').doc('platform').set(patch, { merge: true });
+        if (changed.length > 0) {
+          await logAudit(me, 'update_platform_meta', 'meta', 'platform', `Yeniləndi: ${changed.join(', ')}`);
+        }
         break;
       }
       case 'admin_update_user': {
@@ -854,11 +1035,21 @@ app.post('/api/sync/batch', requireAuth, async (req, res) => {
         if (!targetSnap.exists || targetSnap.data().isAdmin) {
           return res.status(403).json({ error: 'Bu hesabı dəyişmək olmaz.' });
         }
+        const tData = targetSnap.data();
         const patch = {};
         if (isBlocked !== undefined && hasSubPerm(me, 'blockUsers')) patch.isBlocked = Boolean(isBlocked);
         if (isSubAdmin !== undefined && me.isAdmin) patch.isSubAdmin = Boolean(isSubAdmin);
         if (subAdminPermissions !== undefined && me.isAdmin) patch.subAdminPermissions = subAdminPermissions;
         await targetRef.set(patch, { merge: true });
+        if (Object.keys(patch).length > 0) {
+          await logAudit(
+            me,
+            'update_user',
+            'user',
+            userId,
+            `${tData.firstName || ''} ${tData.lastName || ''}: ${JSON.stringify(patch)}`
+          );
+        }
         break;
       }
       default:

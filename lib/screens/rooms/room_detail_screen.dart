@@ -9,6 +9,7 @@ import '../../state/app_state.dart';
 import '../../widgets/avatar_picker.dart';
 import '../../widgets/common_widgets.dart';
 import '../messages/chat_screen.dart';
+import 'room_detail_tabs_v8.dart';
 import 'shift_reminder_tracker_screen.dart';
 
 class RoomDetailScreen extends StatefulWidget {
@@ -27,29 +28,16 @@ class RoomDetailScreen extends StatefulWidget {
   State<RoomDetailScreen> createState() => _RoomDetailScreenState();
 }
 
-class _RoomDetailScreenState extends State<RoomDetailScreen>
-    with SingleTickerProviderStateMixin {
-  late TabController _tabs;
+class _RoomDetailScreenState extends State<RoomDetailScreen> {
   late int _year;
   late int _month;
 
   @override
   void initState() {
     super.initState();
-    _tabs = TabController(
-      length: 3,
-      vsync: this,
-      initialIndex: widget.initialTab.clamp(0, 2),
-    );
     final next = DateTime(DateTime.now().year, DateTime.now().month + 1, 1);
     _year = next.year;
     _month = next.month;
-  }
-
-  @override
-  void dispose() {
-    _tabs.dispose();
-    super.dispose();
   }
 
   void _shiftMonth(int delta) {
@@ -315,150 +303,478 @@ class _RoomDetailScreenState extends State<RoomDetailScreen>
     final canEditRoom = isOwner || state.canManageRooms;
     final canManageAnn =
         room.isOwnerOrModerator(user.id) || state.canManageAnnouncements;
-    final canManageSched =
-        room.isOwnerOrModerator(user.id) || state.canManageSchedules;
     final canManageMem =
         room.isOwnerOrModerator(user.id) || state.canManageMembers;
+    final canSeeSpecial =
+        room.isOwnerOrModerator(user.id) || state.hasAnyAdminAccess;
 
-    return Scaffold(
-      appBar: AppBar(
-        title: Column(
-          children: [
-            Row(
-              mainAxisSize: MainAxisSize.min,
+    // Admin-configurable tab order & labels (5 tabs for owners/mods/admins, 4 for regular members)
+    final activeTabs = state.roomTabsConfig
+        .where((t) => t.key != 'special' || canSeeSpecial)
+        .toList();
+    final safeInit =
+        activeTabs.isEmpty ? 0 : widget.initialTab.clamp(0, activeTabs.length - 1);
+
+    int indexOfKey(String key) {
+      final idx = activeTabs.indexWhere((t) => t.key == key);
+      return idx >= 0 ? idx : 0;
+    }
+
+    return DefaultTabController(
+      key: ValueKey('${activeTabs.map((t) => '${t.key}:${t.title}').join('|')}'),
+      length: activeTabs.length,
+      initialIndex: safeInit,
+      child: Builder(
+        builder: (tabCtx) => Scaffold(
+          appBar: AppBar(
+            title: Column(
               children: [
+                Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Container(
+                      width: 9,
+                      height: 9,
+                      margin: const EdgeInsets.only(right: 6),
+                      decoration: BoxDecoration(
+                        color: Color(room.colorValue),
+                        shape: BoxShape.circle,
+                      ),
+                    ),
+                    Flexible(
+                      child: Text(
+                        room.name,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(fontSize: 17.5),
+                      ),
+                    ),
+                  ],
+                ),
+                Text(
+                  '${room.hospitalName} • ${room.shiftKind.shortLabel}',
+                  style: TextStyle(
+                    fontSize: 11.5,
+                    fontWeight: FontWeight.w500,
+                    color: context.mutedText,
+                  ),
+                ),
+              ],
+            ),
+            actions: [
+              if (isOwner)
+                IconButton(
+                  tooltip: 'Növbəni xatırlat və İzləmə (Otaq sahibi)',
+                  icon: const Icon(Icons.alarm_rounded),
+                  onPressed: () => Navigator.of(context).push(
+                    MaterialPageRoute(
+                      builder: (_) =>
+                          ShiftReminderTrackerScreen(roomId: room.id),
+                    ),
+                  ),
+                ),
+              if (canEditRoom || canLeave)
+                PopupMenuButton<String>(
+                  onSelected: (v) {
+                    if (v == 'edit') _editRoomDialog(context, room);
+                    if (v == 'delete') _confirmDeleteRoom(context, room);
+                    if (v == 'leave') _confirmLeaveRoom(context, room);
+                  },
+                  itemBuilder: (_) => [
+                    if (canEditRoom)
+                      const PopupMenuItem(
+                          value: 'edit', child: Text('Otağı redaktə et')),
+                    if (canLeave)
+                      const PopupMenuItem(
+                        value: 'leave',
+                        child: Text('Otaqdan çıx',
+                            style: TextStyle(color: AppColors.red)),
+                      ),
+                    if (canEditRoom)
+                      const PopupMenuItem(
+                        value: 'delete',
+                        child: Text('Otağı sil',
+                            style: TextStyle(color: AppColors.red)),
+                      ),
+                  ],
+                ),
+            ],
+            bottom: TabBar(
+              isScrollable: true,
+              tabAlignment: TabAlignment.start,
+              labelColor: AppColors.primaryBlue,
+              indicatorColor: AppColors.primaryBlue,
+              tabs: activeTabs.map((t) => Tab(text: t.title)).toList(),
+            ),
+          ),
+          body: Column(
+            children: [
+              if (state.isOffline)
                 Container(
-                  width: 9,
-                  height: 9,
-                  margin: const EdgeInsets.only(right: 6),
-                  decoration: BoxDecoration(
-                    color: Color(room.colorValue),
-                    shape: BoxShape.circle,
+                  width: double.infinity,
+                  color: AppColors.amberSoft,
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
+                  child: Row(
+                    children: [
+                      const Icon(Icons.cloud_off_rounded,
+                          size: 16, color: AppColors.amberCard),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Text(
+                          'Oflayn rejim — ${state.pendingSyncCount} gözləyən dəyişiklik şəbəkə bərpa olduqda sinxronlaşdırılacaq.',
+                          style: const TextStyle(
+                            color: AppColors.amberCard,
+                            fontSize: 11.5,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                      ),
+                    ],
                   ),
                 ),
-                Flexible(
-                  child: Text(
-                    room.name,
-                    overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(fontSize: 17.5),
+              if (widget.isInvisibleAdmin)
+                Container(
+                  width: double.infinity,
+                  color: AppColors.purple.withValues(alpha: 0.14),
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+                  child: const Row(
+                    children: [
+                      Icon(Icons.visibility_off_rounded,
+                          size: 16, color: AppColors.purple),
+                      SizedBox(width: 8),
+                      Expanded(
+                        child: Text(
+                          'Görünməz Admin rejimi aktivdir — heç bir iştirakçıya xəbərdarlıq göndərilmədi.',
+                          style: TextStyle(
+                            color: AppColors.purple,
+                            fontSize: 12,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                      ),
+                    ],
                   ),
                 ),
-              ],
-            ),
-            Text(
-              '${room.hospitalName} • ${room.shiftKind.shortLabel}',
-              style: TextStyle(
-                fontSize: 11.5,
-                fontWeight: FontWeight.w500,
-                color: context.mutedText,
+              Expanded(
+                child: TabBarView(
+                  children: activeTabs.map((t) {
+                    switch (t.key) {
+                      case 'announcements':
+                        return _AnnouncementsTab(
+                          room: room,
+                          canManage: canManageAnn,
+                          year: _year,
+                          month: _month,
+                          onJumpToSchedule: () => DefaultTabController.of(tabCtx)
+                              .animateTo(indexOfKey('schedule')),
+                          onToast: _toast,
+                        );
+                      case 'schedule':
+                        return ScheduleSelectTabV8(
+                          room: room,
+                          year: _year,
+                          month: _month,
+                          onShiftMonth: _shiftMonth,
+                          isInvisibleAdmin: widget.isInvisibleAdmin,
+                          onToast: _toast,
+                        );
+                      case 'info_shifts':
+                        return InfoAndShiftsTabV8(
+                          room: room,
+                          year: _year,
+                          month: _month,
+                          onShiftMonth: _shiftMonth,
+                        );
+                      case 'members':
+                        return _MembersTab(
+                          room: room,
+                          isOwner: isOwner,
+                          canManage: canManageMem,
+                          onToast: _toast,
+                        );
+                      case 'special':
+                        return SpecialManagementTabV8(
+                          room: room,
+                          year: _year,
+                          month: _month,
+                          onShiftMonth: _shiftMonth,
+                          onToast: _toast,
+                          onOpenShiftHoursEditor: () =>
+                              _openRoomShiftHoursSheet(context, room),
+                          onJumpToInfoShifts: () =>
+                              DefaultTabController.of(tabCtx)
+                                  .animateTo(indexOfKey('info_shifts')),
+                        );
+                      default:
+                        return const SizedBox.shrink();
+                    }
+                  }).toList(),
+                ),
               ),
-            ),
-          ],
-        ),
-        actions: [
-          if (isOwner)
-            IconButton(
-              tooltip: 'Növbəni xatırlat və İzləmə (Otaq sahibi)',
-              icon: const Icon(Icons.alarm_rounded),
-              onPressed: () => Navigator.of(context).push(
-                MaterialPageRoute(
-                  builder: (_) => ShiftReminderTrackerScreen(roomId: room.id),
-                ),
-              ),
-            ),
-          if (canEditRoom || canLeave)
-            PopupMenuButton<String>(
-              onSelected: (v) {
-                if (v == 'edit') _editRoomDialog(context, room);
-                if (v == 'delete') _confirmDeleteRoom(context, room);
-                if (v == 'leave') _confirmLeaveRoom(context, room);
-              },
-              itemBuilder: (_) => [
-                if (canEditRoom)
-                  const PopupMenuItem(
-                      value: 'edit', child: Text('Otağı redaktə et')),
-                if (canLeave)
-                  const PopupMenuItem(
-                    value: 'leave',
-                    child: Text('Otaqdan çıx',
-                        style: TextStyle(color: AppColors.red)),
-                  ),
-                if (canEditRoom)
-                  const PopupMenuItem(
-                    value: 'delete',
-                    child: Text('Otağı sil',
-                        style: TextStyle(color: AppColors.red)),
-                  ),
-              ],
-            ),
-        ],
-        bottom: TabBar(
-          controller: _tabs,
-          labelColor: AppColors.primaryBlue,
-          indicatorColor: AppColors.primaryBlue,
-          tabs: [
-            Tab(text: state.tr('announcements')),
-            Tab(text: state.tr('schedule_tab')),
-            Tab(text: state.tr('members_tab')),
-          ],
+            ],
+          ),
         ),
       ),
-      body: Column(
-        children: [
-          if (widget.isInvisibleAdmin)
-            Container(
-              width: double.infinity,
-              color: AppColors.purple.withValues(alpha: 0.14),
-              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
-              child: const Row(
+    );
+  }
+
+  void _openRoomShiftHoursSheet(BuildContext context, Room room) {
+    final state = context.read<AppState>();
+    final initial = room.shiftHoursConfig ??
+        RoomShiftHoursConfig(
+          panelTitle: '${AzDates.monthYear(_year, _month)} üzrə növbə saatları',
+          weekdayStart: room.shiftKind.defaultStart,
+          weekdayEnd: room.shiftKind.defaultEnd,
+          saturdayStart: room.shiftKind.defaultStart,
+          saturdayEnd: room.shiftKind.defaultEnd,
+          sundayStart: room.shiftKind.defaultStart,
+          sundayEnd: room.shiftKind.defaultEnd,
+        );
+    final titleCtrl = TextEditingController(text: initial.panelTitle);
+    final wStartCtrl = TextEditingController(text: initial.weekdayStart);
+    final wEndCtrl = TextEditingController(text: initial.weekdayEnd);
+    final satStartCtrl = TextEditingController(text: initial.saturdayStart);
+    final satEndCtrl = TextEditingController(text: initial.saturdayEnd);
+    final sunStartCtrl = TextEditingController(text: initial.sundayStart);
+    final sunEndCtrl = TextEditingController(text: initial.sundayEnd);
+    final specials = List<SpecialShiftHourEntry>.from(initial.specialEntries);
+
+    showModalBottomSheet(
+      context: context,
+      isScrollControlled: true,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setSheet) => SafeArea(
+          child: Padding(
+            padding: EdgeInsets.fromLTRB(
+              18,
+              18,
+              18,
+              MediaQuery.of(ctx).viewInsets.bottom + 20,
+            ),
+            child: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  Icon(Icons.visibility_off_rounded,
-                      size: 16, color: AppColors.purple),
-                  SizedBox(width: 8),
-                  Expanded(
-                    child: Text(
-                      'Görünməz Admin rejimi aktivdir — heç bir iştirakçıya xəbərdarlıq göndərilmədi.',
-                      style: TextStyle(
-                        color: AppColors.purple,
-                        fontSize: 12,
-                        fontWeight: FontWeight.w700,
+                  const Text(
+                    'Növbə Saatlarını Redaktə Et',
+                    style: TextStyle(fontSize: 17.5, fontWeight: FontWeight.w800),
+                  ),
+                  const SizedBox(height: 10),
+                  TextField(
+                    controller: titleCtrl,
+                    decoration: const InputDecoration(
+                      labelText: 'Panelin adı (hamıda görünür)',
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+                  Row(children: [
+                    Expanded(
+                      child: TextField(
+                        controller: wStartCtrl,
+                        decoration:
+                            const InputDecoration(labelText: 'Adi gün başlama'),
                       ),
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: TextField(
+                        controller: wEndCtrl,
+                        decoration:
+                            const InputDecoration(labelText: 'Adi gün bitmə'),
+                      ),
+                    ),
+                  ]),
+                  const SizedBox(height: 8),
+                  Row(children: [
+                    Expanded(
+                      child: TextField(
+                        controller: satStartCtrl,
+                        decoration:
+                            const InputDecoration(labelText: 'Şənbə başlama'),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: TextField(
+                        controller: satEndCtrl,
+                        decoration:
+                            const InputDecoration(labelText: 'Şənbə bitmə'),
+                      ),
+                    ),
+                  ]),
+                  const SizedBox(height: 8),
+                  Row(children: [
+                    Expanded(
+                      child: TextField(
+                        controller: sunStartCtrl,
+                        decoration:
+                            const InputDecoration(labelText: 'Bazar başlama'),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: TextField(
+                        controller: sunEndCtrl,
+                        decoration:
+                            const InputDecoration(labelText: 'Bazar bitmə'),
+                      ),
+                    ),
+                  ]),
+                  const SizedBox(height: 12),
+                  Row(
+                    children: [
+                      const Expanded(
+                        child: Text(
+                          'Xüsusi gün saatları',
+                          style: TextStyle(
+                            fontWeight: FontWeight.w700,
+                            color: AppColors.purple,
+                          ),
+                        ),
+                      ),
+                      TextButton.icon(
+                        onPressed: () async {
+                          final picked = await showDatePicker(
+                            context: ctx,
+                            initialDate: DateTime(_year, _month, 1),
+                            firstDate: DateTime(2025),
+                            lastDate: DateTime(2035),
+                          );
+                          if (picked == null || !ctx.mounted) return;
+                          final sCtrl = TextEditingController(text: '09:00');
+                          final eCtrl = TextEditingController(text: '18:00');
+                          final lCtrl = TextEditingController();
+                          final ok = await showDialog<bool>(
+                            context: ctx,
+                            builder: (dCtx) => AlertDialog(
+                              title: Text(
+                                '${picked.day.toString().padLeft(2, '0')}.${picked.month.toString().padLeft(2, '0')}.${picked.year}',
+                              ),
+                              content: Column(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  TextField(
+                                    controller: lCtrl,
+                                    decoration: const InputDecoration(
+                                        labelText: 'Qeyd / bayram'),
+                                  ),
+                                  const SizedBox(height: 8),
+                                  Row(children: [
+                                    Expanded(
+                                      child: TextField(
+                                        controller: sCtrl,
+                                        decoration: const InputDecoration(
+                                            labelText: 'Başlama'),
+                                      ),
+                                    ),
+                                    const SizedBox(width: 8),
+                                    Expanded(
+                                      child: TextField(
+                                        controller: eCtrl,
+                                        decoration: const InputDecoration(
+                                            labelText: 'Bitmə'),
+                                      ),
+                                    ),
+                                  ]),
+                                ],
+                              ),
+                              actions: [
+                                TextButton(
+                                  onPressed: () => Navigator.pop(dCtx, false),
+                                  child: const Text('Ləğv et'),
+                                ),
+                                ElevatedButton(
+                                  onPressed: () => Navigator.pop(dCtx, true),
+                                  style: ElevatedButton.styleFrom(
+                                      minimumSize: const Size(90, 40)),
+                                  child: const Text('Əlavə et'),
+                                ),
+                              ],
+                            ),
+                          );
+                          if (ok == true) {
+                            final iso =
+                                '${picked.year.toString().padLeft(4, '0')}-${picked.month.toString().padLeft(2, '0')}-${picked.day.toString().padLeft(2, '0')}';
+                            setSheet(() {
+                              specials.add(SpecialShiftHourEntry(
+                                id: 'sh_${DateTime.now().millisecondsSinceEpoch}',
+                                dateIso: iso,
+                                startTime: sCtrl.text.trim().isEmpty
+                                    ? '09:00'
+                                    : sCtrl.text.trim(),
+                                endTime: eCtrl.text.trim().isEmpty
+                                    ? '18:00'
+                                    : eCtrl.text.trim(),
+                                label: lCtrl.text.trim(),
+                              ));
+                            });
+                          }
+                        },
+                        icon: const Icon(Icons.add_rounded, size: 16),
+                        label: const Text('Əlavə et'),
+                      ),
+                    ],
+                  ),
+                  ...specials.map((sp) => ListTile(
+                        dense: true,
+                        contentPadding: EdgeInsets.zero,
+                        title: Text(
+                            '${sp.dateIso}${sp.label.isNotEmpty ? ' • ${sp.label}' : ''}'),
+                        subtitle: Text('${sp.startTime} – ${sp.endTime}'),
+                        trailing: IconButton(
+                          icon: const Icon(Icons.delete_outline,
+                              color: AppColors.red, size: 19),
+                          onPressed: () => setSheet(() =>
+                              specials.removeWhere((x) => x.id == sp.id)),
+                        ),
+                      )),
+                  const SizedBox(height: 12),
+                  ElevatedButton.icon(
+                    onPressed: () {
+                      state.updateRoomShiftHoursConfig(
+                        room.id,
+                        RoomShiftHoursConfig(
+                          panelTitle: titleCtrl.text.trim().isEmpty
+                              ? '${AzDates.monthYear(_year, _month)} üzrə növbə saatları'
+                              : titleCtrl.text.trim(),
+                          weekdayStart: wStartCtrl.text.trim().isEmpty
+                              ? '09:00'
+                              : wStartCtrl.text.trim(),
+                          weekdayEnd: wEndCtrl.text.trim().isEmpty
+                              ? '18:00'
+                              : wEndCtrl.text.trim(),
+                          saturdayStart: satStartCtrl.text.trim().isEmpty
+                              ? '09:00'
+                              : satStartCtrl.text.trim(),
+                          saturdayEnd: satEndCtrl.text.trim().isEmpty
+                              ? '18:00'
+                              : satEndCtrl.text.trim(),
+                          sundayStart: sunStartCtrl.text.trim().isEmpty
+                              ? '09:00'
+                              : sunStartCtrl.text.trim(),
+                          sundayEnd: sunEndCtrl.text.trim().isEmpty
+                              ? '18:00'
+                              : sunEndCtrl.text.trim(),
+                          specialEntries: specials,
+                        ),
+                      );
+                      Navigator.pop(ctx);
+                      _toast('Növbə saatları yeniləndi!');
+                    },
+                    icon: const Icon(Icons.save_rounded),
+                    label: const Text('Yadda saxla'),
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: AppColors.teal,
+                      minimumSize: const Size(double.infinity, 48),
                     ),
                   ),
                 ],
               ),
             ),
-          Expanded(
-            child: TabBarView(
-              controller: _tabs,
-              children: [
-                _AnnouncementsTab(
-                  room: room,
-                  canManage: canManageAnn,
-                  year: _year,
-                  month: _month,
-                  onJumpToSchedule: () => _tabs.animateTo(1),
-                  onToast: _toast,
-                ),
-                _ScheduleTab(
-                  room: room,
-                  year: _year,
-                  month: _month,
-                  onShiftMonth: _shiftMonth,
-                  canManage: canManageSched,
-                  isInvisibleAdmin: widget.isInvisibleAdmin,
-                  onToast: _toast,
-                ),
-                _MembersTab(
-                  room: room,
-                  isOwner: isOwner,
-                  canManage: canManageMem,
-                  onToast: _toast,
-                ),
-              ],
-            ),
           ),
-        ],
+        ),
       ),
     );
   }
@@ -727,9 +1043,9 @@ class _AnnouncementsTab extends StatelessWidget {
                                 color: isSpec
                                     ? AppColors.purple
                                     : isSat
-                                        ? const Color(0xFFFACC15)
+                                        ? const Color(0xFFEAB308)
                                         : isSun
-                                            ? const Color(0xFFB45309)
+                                            ? const Color(0xFFDC2626)
                                             : context.softBorder,
                                 width: (isSat || isSun) ? 2.0 : 1,
                               ),
@@ -907,6 +1223,8 @@ class _AnnouncementCard extends StatefulWidget {
 class _AnnouncementCardState extends State<_AnnouncementCard> {
   final _commentCtrl = TextEditingController();
   bool _showComments = false;
+  AnnouncementComment? _replyComment;
+  String? _replyAuthor;
 
   @override
   void dispose() {
@@ -1139,10 +1457,123 @@ class _AnnouncementCardState extends State<_AnnouncementCard> {
                 ),
             ],
           ),
+          if (!ann.isMonthlySchedule && !ann.isStaffSearch) ...[
+            const SizedBox(height: 8),
+            Row(
+              children: [
+                if (ann.authorId != state.currentUserId)
+                  OutlinedButton.icon(
+                    onPressed: () => state.toggleAcknowledgeAnnouncement(ann.id),
+                    icon: Icon(
+                      ann.acknowledgedUserIds.contains(state.currentUserId)
+                          ? Icons.check_circle_rounded
+                          : Icons.add_rounded,
+                      size: 16,
+                      color:
+                          ann.acknowledgedUserIds.contains(state.currentUserId)
+                              ? AppColors.green
+                              : AppColors.primaryBlue,
+                    ),
+                    label: Text(
+                      ann.acknowledgedUserIds.contains(state.currentUserId)
+                          ? '+ Oxudum'
+                          : 'Oxudum (+)',
+                      style: TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w700,
+                        color: ann.acknowledgedUserIds
+                                .contains(state.currentUserId)
+                            ? AppColors.green
+                            : AppColors.primaryBlue,
+                      ),
+                    ),
+                    style: OutlinedButton.styleFrom(
+                      visualDensity: VisualDensity.compact,
+                      side: BorderSide(
+                        color: ann.acknowledgedUserIds
+                                .contains(state.currentUserId)
+                            ? AppColors.green
+                            : AppColors.primaryBlue,
+                      ),
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 10, vertical: 2),
+                    ),
+                  ),
+                const SizedBox(width: 8),
+                InkWell(
+                  borderRadius: BorderRadius.circular(10),
+                  onTap: ann.acknowledgedUserIds.isEmpty
+                      ? null
+                      : () => showModalBottomSheet(
+                            context: context,
+                            builder: (bCtx) => SafeArea(
+                              child: Padding(
+                                padding: const EdgeInsets.all(18),
+                                child: Column(
+                                  mainAxisSize: MainAxisSize.min,
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Text(
+                                      '+ Oxundu təsdiqi verənlər (${ann.acknowledgedUserIds.length})',
+                                      style: const TextStyle(
+                                          fontSize: 16,
+                                          fontWeight: FontWeight.w800),
+                                    ),
+                                    const SizedBox(height: 10),
+                                    Flexible(
+                                      child: ListView(
+                                        shrinkWrap: true,
+                                        children:
+                                            ann.acknowledgedUserIds.map((uid) {
+                                          final ru = state.userById(uid);
+                                          return ListTile(
+                                            leading: AvatarBadge(
+                                              initials: ru?.initials ?? 'İ',
+                                              size: 32,
+                                              avatar: state
+                                                  .avatarById(ru?.avatarId),
+                                              imageBase64:
+                                                  ru?.profileImageBase64,
+                                            ),
+                                            title: Text(ru?.fullName ?? uid),
+                                            subtitle: Text(ru?.specialty ?? ''),
+                                            trailing: const Icon(
+                                              Icons.add_circle_rounded,
+                                              color: AppColors.green,
+                                              size: 18,
+                                            ),
+                                          );
+                                        }).toList(),
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ),
+                          ),
+                  child: Padding(
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
+                    child: Text(
+                      '+ ${ann.acknowledgedUserIds.length} nəfər oxudu',
+                      style: TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w600,
+                        color: ann.acknowledgedUserIds.isNotEmpty
+                            ? AppColors.green
+                            : context.mutedText,
+                      ),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ],
           if (_showComments) ...[
             const Divider(height: 18),
             ...ann.comments.map((c) {
               final cu = state.userById(c.authorId);
+              final cName = cu?.fullName ?? 'İştirakçı';
               return Padding(
                 padding: const EdgeInsets.only(bottom: 8),
                 child: Row(
@@ -1168,14 +1599,58 @@ class _AnnouncementCardState extends State<_AnnouncementCard> {
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
-                            Text(
-                              cu?.fullName ?? 'İştirakçı',
-                              style: TextStyle(
-                                fontSize: 11.5,
-                                fontWeight: FontWeight.w700,
-                                color: context.primaryText,
-                              ),
+                            Row(
+                              children: [
+                                Expanded(
+                                  child: Text(
+                                    cName,
+                                    style: TextStyle(
+                                      fontSize: 11.5,
+                                      fontWeight: FontWeight.w700,
+                                      color: context.primaryText,
+                                    ),
+                                  ),
+                                ),
+                                InkWell(
+                                  onTap: () => setState(() {
+                                    _replyComment = c;
+                                    _replyAuthor = cName;
+                                  }),
+                                  child: const Text(
+                                    'Cavab ver',
+                                    style: TextStyle(
+                                      fontSize: 11,
+                                      fontWeight: FontWeight.w700,
+                                      color: AppColors.primaryBlue,
+                                    ),
+                                  ),
+                                ),
+                              ],
                             ),
+                            if (c.replyToPreview != null &&
+                                c.replyToPreview!.isNotEmpty)
+                              Container(
+                                margin:
+                                    const EdgeInsets.symmetric(vertical: 4),
+                                padding: const EdgeInsets.fromLTRB(7, 3, 7, 3),
+                                decoration: BoxDecoration(
+                                  color: context.tintBlueBg,
+                                  borderRadius: BorderRadius.circular(6),
+                                  border: const Border(
+                                    left: BorderSide(
+                                        color: AppColors.primaryBlue, width: 3),
+                                  ),
+                                ),
+                                child: Text(
+                                  '${c.replyToAuthorName ?? ''}: ${c.replyToPreview!}',
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(
+                                    fontSize: 11,
+                                    color: context.mutedText,
+                                  ),
+                                ),
+                              ),
                             Text(
                               c.body,
                               style: TextStyle(
@@ -1191,6 +1666,38 @@ class _AnnouncementCardState extends State<_AnnouncementCard> {
                 ),
               );
             }),
+            if (_replyComment != null)
+              Container(
+                margin: const EdgeInsets.only(bottom: 6),
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                decoration: BoxDecoration(
+                  color: context.tintBlueBg,
+                  borderRadius: BorderRadius.circular(8),
+                  border: const Border(
+                    left: BorderSide(color: AppColors.primaryBlue, width: 3),
+                  ),
+                ),
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        'Cavab (${_replyAuthor ?? ''}): ${_replyComment!.body}',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(fontSize: 11.5),
+                      ),
+                    ),
+                    InkWell(
+                      onTap: () => setState(() {
+                        _replyComment = null;
+                        _replyAuthor = null;
+                      }),
+                      child: const Icon(Icons.close_rounded, size: 16),
+                    ),
+                  ],
+                ),
+              ),
             const SizedBox(height: 6),
             Row(
               children: [
@@ -1208,8 +1715,18 @@ class _AnnouncementCardState extends State<_AnnouncementCard> {
                 IconButton.filled(
                   onPressed: () {
                     if (_commentCtrl.text.trim().isEmpty) return;
-                    state.addComment(ann.id, _commentCtrl.text);
+                    state.addComment(
+                      ann.id,
+                      _commentCtrl.text,
+                      replyToId: _replyComment?.id,
+                      replyToAuthorName: _replyAuthor,
+                      replyToPreview: _replyComment?.body,
+                    );
                     _commentCtrl.clear();
+                    setState(() {
+                      _replyComment = null;
+                      _replyAuthor = null;
+                    });
                   },
                   icon: const Icon(Icons.send_rounded, size: 18),
                 ),
@@ -1693,9 +2210,9 @@ class _ScheduleTab extends StatelessWidget {
                     final Color borderCol = isSpec
                         ? AppColors.purple
                         : isSat
-                            ? const Color(0xFFFACC15)
+                            ? const Color(0xFFEAB308)
                             : isSun
-                                ? const Color(0xFFB45309)
+                                ? const Color(0xFFDC2626)
                                 : Colors.transparent;
                     final double borderW =
                         (isSpec || isSat || isSun) ? 2.0 : 0;
@@ -2012,9 +2529,9 @@ class _ScheduleTab extends StatelessWidget {
                               color: active
                                   ? AppColors.purple
                                   : isSat
-                                      ? const Color(0xFFFACC15)
+                                      ? const Color(0xFFEAB308)
                                       : isSun
-                                          ? const Color(0xFFB45309)
+                                          ? const Color(0xFFDC2626)
                                           : context.softBorder,
                               width: (isSat || isSun) ? 1.8 : 1,
                             ),
@@ -2545,14 +3062,14 @@ class _ScheduleTab extends StatelessWidget {
             label: 'Şənbə',
             time: '${cfg.saturdayStart} – ${cfg.saturdayEnd}',
             range: cfg.saturdayDateRange,
-            accent: const Color(0xFFFACC15),
+            accent: const Color(0xFFEAB308),
           ),
           _shiftHoursRow(
             context,
             label: 'Bazar',
             time: '${cfg.sundayStart} – ${cfg.sundayEnd}',
             range: cfg.sundayDateRange,
-            accent: const Color(0xFFB45309),
+            accent: const Color(0xFFDC2626),
           ),
           if (cfg.specialEntries.isNotEmpty) ...[
             const Divider(height: 14),

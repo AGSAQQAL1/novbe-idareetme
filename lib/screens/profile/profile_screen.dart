@@ -29,9 +29,13 @@ class _ProfileScreenState extends State<ProfileScreen> {
 
   void _openGmailVerificationFlow() {
     final state = context.read<AppState>();
-    final emailCtrl = TextEditingController();
+    final emailCtrl = TextEditingController(
+      text: state.currentUser?.email ?? '',
+    );
     final codeCtrl = TextEditingController();
     var step = 0;
+    var busy = false;
+    var smtpMissing = false;
     String? error;
 
     showDialog(
@@ -76,24 +80,10 @@ class _ProfileScreenState extends State<ProfileScreen> {
                 ),
               ] else if (step == 1) ...[
                 Text(
-                  'Addım 2: "${state.pendingGmailEmail}" ünvanına 6 rəqəmli təsdiq kodu göndərildi.',
+                  smtpMissing
+                      ? 'Addım 2: "${state.pendingGmailEmail}" üçün OTP kodu yaradıldı. Real poçt göndərişi üçün serverə SMTP ayarları qoşulmalıdır.'
+                      : 'Addım 2: "${state.pendingGmailEmail}" ünvanına 6 rəqəmli real təsdiq kodu göndərildi. Poçt qutunuzu (və Spam qovluğunu) yoxlayın.',
                   style: const TextStyle(fontSize: 13),
-                ),
-                const SizedBox(height: 8),
-                Container(
-                  padding: const EdgeInsets.all(8),
-                  decoration: BoxDecoration(
-                    color: AppColors.amberSoft,
-                    borderRadius: BorderRadius.circular(10),
-                  ),
-                  child: Text(
-                    'Demo təsdiq kodu: ${state.pendingGmailCode}',
-                    style: const TextStyle(
-                      fontWeight: FontWeight.w700,
-                      color: AppColors.amberCard,
-                      fontSize: 13,
-                    ),
-                  ),
                 ),
                 const SizedBox(height: 10),
                 TextField(
@@ -128,47 +118,90 @@ class _ProfileScreenState extends State<ProfileScreen> {
           actions: [
             if (step < 2)
               TextButton(
-                onPressed: () {
-                  state.clearGmailVerificationSession();
-                  Navigator.pop(ctx);
-                },
+                onPressed: busy
+                    ? null
+                    : () {
+                        state.clearGmailVerificationSession();
+                        Navigator.pop(ctx);
+                      },
                 child: const Text('Ləğv et'),
               ),
             if (step == 0)
               ElevatedButton(
-                onPressed: () {
-                  final err = state.startGmailVerification(emailCtrl.text);
-                  if (err != null) {
-                    setDlg(() => error = err);
-                  } else {
-                    setDlg(() {
-                      error = null;
-                      step = 1;
-                    });
-                  }
-                },
+                onPressed: busy
+                    ? null
+                    : () async {
+                        setDlg(() {
+                          busy = true;
+                          error = null;
+                        });
+                        final res =
+                            await state.sendEmailOtpAsync(emailCtrl.text);
+                        if (!ctx.mounted) return;
+                        if (res['ok'] != true) {
+                          setDlg(() {
+                            busy = false;
+                            error = res['error'] as String?;
+                          });
+                        } else {
+                          setDlg(() {
+                            busy = false;
+                            smtpMissing = res['smtpMissing'] == true;
+                            error = null;
+                            step = 1;
+                          });
+                        }
+                      },
                 style:
                     ElevatedButton.styleFrom(minimumSize: const Size(120, 42)),
-                child: const Text('Kod göndər'),
+                child: busy
+                    ? const SizedBox(
+                        width: 18,
+                        height: 18,
+                        child: CircularProgressIndicator(
+                            strokeWidth: 2, color: Colors.white),
+                      )
+                    : const Text('Kod göndər'),
               )
             else if (step == 1)
               ElevatedButton(
-                onPressed: () {
-                  final err = state.confirmGmailVerification(codeCtrl.text);
-                  if (err != null) {
-                    setDlg(() => error = err);
-                  } else {
-                    setDlg(() {
-                      error = null;
-                      step = 2;
-                    });
-                  }
-                },
+                onPressed: busy
+                    ? null
+                    : () async {
+                        setDlg(() {
+                          busy = true;
+                          error = null;
+                        });
+                        final err = await state.verifyEmailOtpAsync(
+                          state.pendingGmailEmail ?? emailCtrl.text,
+                          codeCtrl.text,
+                        );
+                        if (!ctx.mounted) return;
+                        if (err != null) {
+                          setDlg(() {
+                            busy = false;
+                            error = err;
+                          });
+                        } else {
+                          setDlg(() {
+                            busy = false;
+                            error = null;
+                            step = 2;
+                          });
+                        }
+                      },
                 style: ElevatedButton.styleFrom(
                   backgroundColor: AppColors.green,
                   minimumSize: const Size(120, 42),
                 ),
-                child: const Text('Doğrula'),
+                child: busy
+                    ? const SizedBox(
+                        width: 18,
+                        height: 18,
+                        child: CircularProgressIndicator(
+                            strokeWidth: 2, color: Colors.white),
+                      )
+                    : const Text('Doğrula'),
               )
             else
               ElevatedButton(
@@ -653,6 +686,23 @@ class _ProfileScreenState extends State<ProfileScreen> {
                       if (v != null) state.setMessagePrivacy(v);
                     },
                   ),
+                ),
+                const Divider(height: 14),
+                SwitchListTile(
+                  dense: true,
+                  contentPadding: EdgeInsets.zero,
+                  value: user.hideEmail,
+                  activeTrackColor: AppColors.teal,
+                  title: const Text(
+                    'Gmail ünvanımı digərlərindən gizlət',
+                    style:
+                        TextStyle(fontSize: 13.5, fontWeight: FontWeight.w600),
+                  ),
+                  subtitle: const Text(
+                    'Adminlər bütün profilləri və Gmail ünvanlarını görməyə davam edir.',
+                    style: TextStyle(fontSize: 11.5),
+                  ),
+                  onChanged: (v) => state.setHideEmail(v),
                 ),
               ],
             ),

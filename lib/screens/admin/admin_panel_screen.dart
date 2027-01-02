@@ -27,7 +27,7 @@ class _AdminPanelScreenState extends State<AdminPanelScreen>
   @override
   void initState() {
     super.initState();
-    _tabs = TabController(length: 6, vsync: this);
+    _tabs = TabController(length: 9, vsync: this);
     _rulesCtrl = TextEditingController(
       text: context.read<AppState>().platformRules,
     );
@@ -415,6 +415,9 @@ class _AdminPanelScreenState extends State<AdminPanelScreen>
             Tab(text: 'Şöbələr'),
             Tab(text: 'Vəzifələr'),
             Tab(text: 'Avatar & Qaydalar'),
+            Tab(text: 'Tablar'),
+            Tab(text: 'Mətnlər'),
+            Tab(text: 'Jurnal'),
           ],
         ),
       ),
@@ -427,6 +430,9 @@ class _AdminPanelScreenState extends State<AdminPanelScreen>
           _buildDepartmentsTab(context, state),
           _buildRolesTab(context, state),
           _buildAvatarsAndRulesTab(context, state),
+          _buildRoomTabsConfigTab(context, state),
+          _buildUiTextsTab(context, state),
+          _buildAuditLogTab(context, state),
         ],
       ),
     );
@@ -1000,6 +1006,458 @@ class _AdminPanelScreenState extends State<AdminPanelScreen>
             style: ElevatedButton.styleFrom(backgroundColor: AppColors.teal),
           ),
         ],
+      ],
+    );
+  }
+
+  // ---------------- TAB 7: OTAQ TABLARININ İDARƏSİ ----------------
+
+  Widget _buildRoomTabsConfigTab(BuildContext context, AppState state) {
+    if (!state.isCurrentAdmin) {
+      return const Center(
+        child: Text('Otaq tablarını yalnız Baş Admin idarə edə bilər.'),
+      );
+    }
+    final tabs = List<RoomTabConfig>.from(state.roomTabsConfig);
+    return ListView(
+      padding: const EdgeInsets.all(16),
+      children: [
+        Row(
+          children: [
+            Expanded(
+              child: Text(
+                'Otaq daxili tab adları və ardıcıllığı',
+                style: TextStyle(
+                  fontSize: 15,
+                  fontWeight: FontWeight.w800,
+                  color: context.primaryText,
+                ),
+              ),
+            ),
+            TextButton.icon(
+              onPressed: () {
+                state.adminUpdateRoomTabs(RoomTabConfig.defaults);
+                ScaffoldMessenger.of(context).showSnackBar(
+                  const SnackBar(
+                    content: Text('Tablar ilkin vəziyyətə qaytarıldı.'),
+                  ),
+                );
+              },
+              icon: const Icon(Icons.restore_rounded, size: 17),
+              label: const Text('Sıfırla'),
+            ),
+          ],
+        ),
+        const SizedBox(height: 6),
+        Text(
+          'Oxlarla sıranı dəyişə, qələm işarəsi ilə tab adını yeniləyə bilərsiniz. Dəyişiklik bütün otaqlarda dərhal tətbiq olunur.',
+          style: TextStyle(fontSize: 12, color: context.mutedText),
+        ),
+        const SizedBox(height: 12),
+        ...List.generate(tabs.length, (i) {
+          final t = tabs[i];
+          return Container(
+            margin: const EdgeInsets.only(bottom: 10),
+            decoration: BoxDecoration(
+              color: context.cardBg,
+              borderRadius: BorderRadius.circular(14),
+              border: Border.all(color: context.softBorder),
+            ),
+            child: ListTile(
+              leading: CircleAvatar(
+                radius: 16,
+                backgroundColor: AppColors.tealSurface,
+                child: Text(
+                  '${i + 1}',
+                  style: const TextStyle(
+                    fontWeight: FontWeight.w800,
+                    color: AppColors.teal,
+                    fontSize: 13,
+                  ),
+                ),
+              ),
+              title: Text(
+                t.title,
+                style: const TextStyle(fontWeight: FontWeight.w700),
+              ),
+              subtitle: Text(
+                'Açar: ${t.key}${t.key == 'special' ? ' • Yalnız sahib/admin' : ''}',
+                style: TextStyle(fontSize: 11.5, color: context.mutedText),
+              ),
+              trailing: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  IconButton(
+                    tooltip: 'Yuxarı qaldır',
+                    icon: const Icon(Icons.arrow_upward_rounded, size: 19),
+                    onPressed: i == 0
+                        ? null
+                        : () {
+                            final updated = List<RoomTabConfig>.from(tabs);
+                            final moved = updated.removeAt(i);
+                            updated.insert(i - 1, moved);
+                            state.adminUpdateRoomTabs(updated);
+                          },
+                  ),
+                  IconButton(
+                    tooltip: 'Aşağı endir',
+                    icon: const Icon(Icons.arrow_downward_rounded, size: 19),
+                    onPressed: i == tabs.length - 1
+                        ? null
+                        : () {
+                            final updated = List<RoomTabConfig>.from(tabs);
+                            final moved = updated.removeAt(i);
+                            updated.insert(i + 1, moved);
+                            state.adminUpdateRoomTabs(updated);
+                          },
+                  ),
+                  IconButton(
+                    tooltip: 'Adını dəyiş',
+                    icon: const Icon(Icons.edit_outlined, size: 19),
+                    onPressed: () {
+                      final ctrl = TextEditingController(text: t.title);
+                      showDialog(
+                        context: context,
+                        builder: (ctx) => AlertDialog(
+                          title: const Text('Tab adını dəyiş'),
+                          content: TextField(
+                            controller: ctrl,
+                            decoration:
+                                const InputDecoration(labelText: 'Yeni ad'),
+                          ),
+                          actions: [
+                            TextButton(
+                              onPressed: () => Navigator.pop(ctx),
+                              child: const Text('Ləğv et'),
+                            ),
+                            ElevatedButton(
+                              onPressed: () {
+                                final nv = ctrl.text.trim();
+                                if (nv.isEmpty) return;
+                                final updated = List<RoomTabConfig>.from(tabs);
+                                updated[i] = t.copyWith(title: nv);
+                                state.adminUpdateRoomTabs(updated);
+                                Navigator.pop(ctx);
+                                ScaffoldMessenger.of(context).showSnackBar(
+                                  SnackBar(
+                                    content: Text('Tab adı "$nv" olaraq yeniləndi.'),
+                                  ),
+                                );
+                              },
+                              style: ElevatedButton.styleFrom(
+                                  minimumSize: const Size(110, 42)),
+                              child: const Text('Yadda saxla'),
+                            ),
+                          ],
+                        ),
+                      );
+                    },
+                  ),
+                ],
+              ),
+            ),
+          );
+        }),
+      ],
+    );
+  }
+
+  // ---------------- TAB 8: MƏTN VƏ ETİKET REDAKTƏSİ ----------------
+
+  Widget _buildUiTextsTab(BuildContext context, AppState state) {
+    if (!state.isCurrentAdmin) {
+      return const Center(
+        child: Text('Mətn və etiket redaktəsi yalnız Baş Admin üçündür.'),
+      );
+    }
+    const presetKeys = <String>[
+      'nav_home',
+      'rooms',
+      'nav_shifts',
+      'nav_notifs',
+      'nav_profile',
+      'announcements',
+      'schedule_tab',
+      'members_tab',
+      'create_room',
+      'admin_panel',
+      'sub_admin_panel',
+    ];
+    final overrides = state.uiTextOverrides;
+    final allKeys = <String>{...presetKeys, ...overrides.keys}.toList();
+
+    return ListView(
+      padding: const EdgeInsets.all(16),
+      children: [
+        Row(
+          children: [
+            Expanded(
+              child: Text(
+                'Tətbiq mətnləri və etiketlər',
+                style: TextStyle(
+                  fontSize: 15,
+                  fontWeight: FontWeight.w800,
+                  color: context.primaryText,
+                ),
+              ),
+            ),
+            ElevatedButton.icon(
+              onPressed: () {
+                final keyCtrl = TextEditingController();
+                final valCtrl = TextEditingController();
+                showDialog(
+                  context: context,
+                  builder: (ctx) => AlertDialog(
+                    title: const Text('Yeni mətn dəyişikliyi'),
+                    content: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        TextField(
+                          controller: keyCtrl,
+                          decoration: const InputDecoration(
+                            labelText: 'Açar (məs: nav_home)',
+                          ),
+                        ),
+                        const SizedBox(height: 10),
+                        TextField(
+                          controller: valCtrl,
+                          decoration: const InputDecoration(
+                            labelText: 'Yeni mətn',
+                          ),
+                        ),
+                      ],
+                    ),
+                    actions: [
+                      TextButton(
+                        onPressed: () => Navigator.pop(ctx),
+                        child: const Text('Ləğv et'),
+                      ),
+                      ElevatedButton(
+                        onPressed: () {
+                          final k = keyCtrl.text.trim();
+                          final v = valCtrl.text.trim();
+                          if (k.isEmpty || v.isEmpty) return;
+                          state.adminSetUiTextOverride(k, v);
+                          Navigator.pop(ctx);
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            SnackBar(
+                              content: Text('"$k" etiketi yeniləndi.'),
+                            ),
+                          );
+                        },
+                        style: ElevatedButton.styleFrom(
+                            minimumSize: const Size(100, 42)),
+                        child: const Text('Əlavə et'),
+                      ),
+                    ],
+                  ),
+                );
+              },
+              icon: const Icon(Icons.add, size: 17),
+              label: const Text('Yeni açar', style: TextStyle(fontSize: 12)),
+              style: ElevatedButton.styleFrom(
+                backgroundColor: AppColors.teal,
+                minimumSize: const Size(0, 38),
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 6),
+        Text(
+          'İstənilən interfeys etiketini redaktə edin. Dəyişikliklər dərhal tətbiq edilir və serverə sinxronizasiya olunur.',
+          style: TextStyle(fontSize: 12, color: context.mutedText),
+        ),
+        const SizedBox(height: 12),
+        ...allKeys.map((k) {
+          final hasOverride = overrides.containsKey(k);
+          final currentVal = state.tr(k);
+          return Container(
+            margin: const EdgeInsets.only(bottom: 8),
+            decoration: BoxDecoration(
+              color: context.cardBg,
+              borderRadius: BorderRadius.circular(14),
+              border: Border.all(
+                color: hasOverride
+                    ? AppColors.teal.withValues(alpha: 0.55)
+                    : context.softBorder,
+              ),
+            ),
+            child: ListTile(
+              title: Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      currentVal,
+                      style: const TextStyle(fontWeight: FontWeight.w700),
+                    ),
+                  ),
+                  if (hasOverride)
+                    const StatusPill(
+                      text: 'Dəyişdirilib',
+                      bgColor: AppColors.tealSurface,
+                      textColor: AppColors.teal,
+                    ),
+                ],
+              ),
+              subtitle: Text(
+                'Açar: $k',
+                style: TextStyle(fontSize: 11.5, color: context.mutedText),
+              ),
+              trailing: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  if (hasOverride)
+                    IconButton(
+                      tooltip: 'Orijinala qaytar',
+                      icon: const Icon(Icons.restore_rounded,
+                          size: 19, color: AppColors.amber),
+                      onPressed: () => state.adminResetUiTextOverride(k),
+                    ),
+                  IconButton(
+                    tooltip: 'Redaktə et',
+                    icon: const Icon(Icons.edit_outlined, size: 19),
+                    onPressed: () {
+                      final ctrl = TextEditingController(text: currentVal);
+                      showDialog(
+                        context: context,
+                        builder: (ctx) => AlertDialog(
+                          title: Text('Etiketi redaktə et: $k'),
+                          content: TextField(
+                            controller: ctrl,
+                            decoration:
+                                const InputDecoration(labelText: 'Yeni mətn'),
+                          ),
+                          actions: [
+                            TextButton(
+                              onPressed: () => Navigator.pop(ctx),
+                              child: const Text('Ləğv et'),
+                            ),
+                            ElevatedButton(
+                              onPressed: () {
+                                state.adminSetUiTextOverride(k, ctrl.text);
+                                Navigator.pop(ctx);
+                                ScaffoldMessenger.of(context).showSnackBar(
+                                  SnackBar(
+                                    content: Text('"$k" yeniləndi.'),
+                                  ),
+                                );
+                              },
+                              style: ElevatedButton.styleFrom(
+                                  minimumSize: const Size(110, 42)),
+                              child: const Text('Yadda saxla'),
+                            ),
+                          ],
+                        ),
+                      );
+                    },
+                  ),
+                ],
+              ),
+            ),
+          );
+        }),
+      ],
+    );
+  }
+
+  // ---------------- TAB 9: AUDİT LOG (FƏALİYYƏT JURNALI) ----------------
+
+  Widget _buildAuditLogTab(BuildContext context, AppState state) {
+    if (!state.isCurrentAdmin) {
+      return const Center(
+        child: Text('Fəaliyyət jurnalı yalnız Baş Admin üçün əlçatandır.'),
+      );
+    }
+    final logs = state.auditLogs;
+    return ListView(
+      padding: const EdgeInsets.all(16),
+      children: [
+        Row(
+          children: [
+            Expanded(
+              child: Text(
+                'Fəaliyyət Jurnalı (${logs.length})',
+                style: TextStyle(
+                  fontSize: 15,
+                  fontWeight: FontWeight.w800,
+                  color: context.primaryText,
+                ),
+              ),
+            ),
+            TextButton.icon(
+              onPressed: () => state.refreshFromServer(),
+              icon: const Icon(Icons.refresh_rounded, size: 17),
+              label: const Text('Yenilə'),
+            ),
+          ],
+        ),
+        const SizedBox(height: 6),
+        Text(
+          'Admin tərəfindən edilən bütün dəyişikliklərin, konfiqurasiya yeniləmələrinin və əməliyyatların təhlükəsiz tarixçəsi.',
+          style: TextStyle(fontSize: 12, color: context.mutedText),
+        ),
+        const SizedBox(height: 12),
+        if (logs.isEmpty)
+          const Padding(
+            padding: EdgeInsets.only(top: 40),
+            child: Center(
+              child: Text('Hələ jurnal qeydi yoxdur.'),
+            ),
+          )
+        else
+          ...logs.map((log) {
+            return Container(
+              margin: const EdgeInsets.only(bottom: 10),
+              padding: const EdgeInsets.all(12),
+              decoration: BoxDecoration(
+                color: context.cardBg,
+                borderRadius: BorderRadius.circular(14),
+                border: Border.all(color: context.softBorder),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      const Icon(Icons.history_rounded,
+                          size: 17, color: AppColors.primaryBlue),
+                      const SizedBox(width: 6),
+                      Expanded(
+                        child: Text(
+                          log.action,
+                          style: const TextStyle(
+                            fontSize: 13,
+                            fontWeight: FontWeight.w800,
+                          ),
+                        ),
+                      ),
+                      if (log.targetType.isNotEmpty)
+                        StatusPill(
+                          text: log.targetType,
+                          bgColor: context.tintBlueBg,
+                          textColor: AppColors.primaryBlue,
+                        ),
+                    ],
+                  ),
+                  if (log.details.isNotEmpty) ...[
+                    const SizedBox(height: 5),
+                    Text(
+                      log.details,
+                      style: TextStyle(
+                        fontSize: 12.5,
+                        color: context.primaryText,
+                      ),
+                    ),
+                  ],
+                  const SizedBox(height: 5),
+                  Text(
+                    'İcra edən: ${log.actorName} • ${AzDates.relativeTime(log.createdAt)}',
+                    style: TextStyle(fontSize: 11, color: context.mutedText),
+                  ),
+                ],
+              ),
+            );
+          }),
       ],
     );
   }

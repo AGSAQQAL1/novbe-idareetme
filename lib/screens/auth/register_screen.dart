@@ -44,6 +44,12 @@ class _RegisterScreenState extends State<RegisterScreen> {
       setState(() => _error = 'Davam etmək üçün Qaydalarla razılaşmalısınız.');
       return;
     }
+    final emailVal = _emailCtrl.text.trim().toLowerCase();
+    if (emailVal.isEmpty || !emailVal.contains('@') || !emailVal.contains('.')) {
+      setState(() => _error =
+          'Qeydiyyat üçün düzgün Gmail ünvanı daxil edilməsi məcburidir.');
+      return;
+    }
     final spec = _selectedSpecialty == 'Digər'
         ? _customSpecCtrl.text.trim()
         : (_selectedSpecialty ?? '').trim();
@@ -60,7 +66,7 @@ class _RegisterScreenState extends State<RegisterScreen> {
     final err = await context.read<AppState>().registerAsync(
           firstName: _firstCtrl.text,
           lastName: _lastCtrl.text,
-          email: _emailCtrl.text,
+          email: emailVal,
           password: _passCtrl.text,
           confirmPassword: _confirmCtrl.text,
           specialty: spec,
@@ -114,14 +120,14 @@ class _RegisterScreenState extends State<RegisterScreen> {
                 ),
               ),
               const SizedBox(height: 14),
-              _label('E-poçt (opsional)'),
+              _label('Gmail ünvanı *'),
               TextField(
                 controller: _emailCtrl,
                 keyboardType: TextInputType.emailAddress,
                 textInputAction: TextInputAction.next,
                 decoration: const InputDecoration(
                   prefixIcon: Icon(Icons.mail_outline_rounded),
-                  hintText: 'ad@gmail.com',
+                  hintText: 'ad@gmail.com (məcburi)',
                 ),
               ),
               const SizedBox(height: 14),

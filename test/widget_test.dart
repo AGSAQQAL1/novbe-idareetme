@@ -475,4 +475,105 @@ void main() {
       expect(parsed.personalAlarms.first.displayOffset, '1 gün 5 saat əvvəl');
     });
   });
+
+  group('v8 Models & Features', () {
+    test('AppUser.hideEmail defaults false and round-trips accurately', () {
+      final u = AppUser(
+        id: 'u_v8',
+        firstName: 'Nigar',
+        lastName: 'Əliyeva',
+        username: 'nigar',
+        email: 'nigar@gmail.com',
+        emailVerified: true,
+        hideEmail: true,
+        phone: '',
+        specialty: 'Həkim',
+        facility: '',
+        passwordHash: 'h',
+        createdAt: DateTime(2027, 1, 2),
+      );
+      final rt = AppUser.fromJson(u.toJson());
+      expect(rt.hideEmail, isTrue);
+      expect(rt.copyWith(hideEmail: false).hideEmail, isFalse);
+      final legacy = u.toJson()..remove('hideEmail');
+      expect(AppUser.fromJson(legacy).hideEmail, isFalse);
+    });
+
+    test('Announcement.acknowledgedUserIds and comment quote/reply round-trip', () {
+      final ann = Announcement(
+        id: 'ann_v8',
+        roomId: 'r1',
+        authorId: 'u1',
+        title: 'Vacib məlumat',
+        body: 'Saat 08:30-da iclas var.',
+        acknowledgedUserIds: const ['u2', 'u3'],
+        comments: [
+          AnnouncementComment(
+            id: 'c1',
+            authorId: 'u2',
+            body: 'Oldu, iştirak edəcəyəm',
+            replyToId: 'c0',
+            replyToAuthorName: 'Dr. Rəşad',
+            replyToPreview: 'Kimlər gələ bilir?',
+            createdAt: DateTime(2027, 1, 2),
+          ),
+        ],
+        createdAt: DateTime(2027, 1, 2),
+      );
+      final rt = Announcement.fromJson(ann.toJson());
+      expect(rt.acknowledgedUserIds, ['u2', 'u3']);
+      expect(rt.comments.first.replyToId, 'c0');
+      expect(rt.comments.first.replyToAuthorName, 'Dr. Rəşad');
+      expect(rt.comments.first.replyToPreview, 'Kimlər gələ bilir?');
+    });
+
+    test('DirectMessage quote/reply fields round-trip', () {
+      final dm = DirectMessage(
+        id: 'm_v8',
+        fromUserId: 'u1',
+        toUserId: 'u2',
+        body: 'Razıyam!',
+        replyToId: 'm_prev',
+        replyToAuthorName: 'Aysel',
+        replyToPreview: 'Sabah növbəni dəyişək?',
+        createdAt: DateTime(2027, 1, 2),
+      );
+      final rt = DirectMessage.fromJson(dm.toJson());
+      expect(rt.replyToId, 'm_prev');
+      expect(rt.replyToAuthorName, 'Aysel');
+      expect(rt.replyToPreview, 'Sabah növbəni dəyişək?');
+    });
+
+    test('RoomTabConfig defaults and AuditLogEntry round-trip', () {
+      expect(RoomTabConfig.defaults.length, 5);
+      expect(RoomTabConfig.defaults.map((e) => e.key).toList(), [
+        'announcements',
+        'schedule',
+        'info_shifts',
+        'members',
+        'special',
+      ]);
+      final renamed = RoomTabConfig.defaults.first.copyWith(title: 'Elanlar');
+      final rtTab = RoomTabConfig.fromJson(renamed.toJson());
+      expect(rtTab.key, 'announcements');
+      expect(rtTab.title, 'Elanlar');
+
+      final log = AuditLogEntry(
+        id: 'log_1',
+        actorId: 'u_admin',
+        actorName: 'Baş Admin',
+        action: 'admin_update_meta',
+        targetType: 'config',
+        targetId: 'roomTabsConfig',
+        details: 'Tab adları yeniləndi',
+        createdAt: DateTime(2027, 1, 2, 12, 0),
+      );
+      final rtLog = AuditLogEntry.fromJson(log.toJson());
+      expect(rtLog.id, 'log_1');
+      expect(rtLog.actorName, 'Baş Admin');
+      expect(rtLog.action, 'admin_update_meta');
+      expect(rtLog.targetType, 'config');
+      expect(rtLog.details, 'Tab adları yeniləndi');
+    });
+  });
 }

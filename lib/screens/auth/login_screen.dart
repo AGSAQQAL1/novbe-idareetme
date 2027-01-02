@@ -65,15 +65,12 @@ class _LoginScreenState extends State<LoginScreen> {
             child: Column(
               mainAxisSize: MainAxisSize.min,
               children: [
-                // Brand logo mark
-                ClipRRect(
-                  borderRadius: BorderRadius.circular(18),
-                  child: Image.asset(
-                    'assets/logo.png',
-                    width: 68,
-                    height: 68,
-                    fit: BoxFit.cover,
-                  ),
+                // Transparent squircle brand logo
+                Image.asset(
+                  'assets/logo.png',
+                  width: 76,
+                  height: 76,
+                  fit: BoxFit.contain,
                 ),
                 const SizedBox(height: 12),
                 Text(
@@ -108,12 +105,22 @@ class _LoginScreenState extends State<LoginScreen> {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
+                      Text(
+                        'Gmail ünvanı',
+                        style: TextStyle(
+                          fontSize: 13.5,
+                          fontWeight: FontWeight.w600,
+                          color: context.primaryText,
+                        ),
+                      ),
+                      const SizedBox(height: 6),
                       TextField(
                         controller: _userCtrl,
+                        keyboardType: TextInputType.emailAddress,
                         textInputAction: TextInputAction.next,
                         decoration: const InputDecoration(
-                          prefixIcon: Icon(Icons.person_outline_rounded),
-                          hintText: 'Ad, nik və ya e-poçt',
+                          prefixIcon: Icon(Icons.mail_outline_rounded),
+                          hintText: 'ad@gmail.com (və ya nik)',
                         ),
                       ),
                       const SizedBox(height: 16),
